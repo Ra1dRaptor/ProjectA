@@ -1,0 +1,2456 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProjectA 控制台</title>
+<!-- ★ v4.0.2（审核 P2-02）：内联空图标，消除 /favicon.ico 404 -->
+<link rel="icon" href="data:,">
+<style>
+  :root{--bg:#0f1216;--panel:#161b22;--panel2:#1b222b;--line:#262e39;--txt:#e6edf3;--muted:#8b98a5;
+        --accent:#4aa8ff;--ok:#3fb950;--warn:#d29922;--bad:#f85149}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  header{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);
+    background:var(--panel);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}
+  .dot.on{background:var(--ok)} .dot.pause{background:var(--warn)}
+  .state{font-weight:600} .muted{color:var(--muted)} .grow{flex:1}
+  .btn{background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:7px 12px;
+    border-radius:8px;cursor:pointer;font-size:13px}
+  .btn:hover{border-color:var(--accent)} .btn.on{border-color:var(--ok);color:var(--ok)}
+  .btn.warn{border-color:var(--warn);color:var(--warn)} .btn.danger{border-color:var(--bad);color:var(--bad)}
+  nav{display:flex;gap:6px;padding:9px 18px;border-bottom:1px solid var(--line);background:var(--panel);overflow:auto}
+  nav button{background:none;border:0;color:var(--muted);padding:8px 13px;border-radius:8px;cursor:pointer;white-space:nowrap}
+  nav button.on{background:#1f2b3a;color:var(--txt);box-shadow:inset 0 -2px 0 var(--accent)}
+  main{max-width:1120px;margin:0 auto;padding:18px 18px 60px}
+  .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .card h3{margin:0 0 10px;font-size:13px;color:var(--muted);font-weight:500}
+  .big{font-size:23px;font-weight:600}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line)}
+  .row:last-child{border-bottom:0}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:7px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:500}
+  .tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;border:1px solid var(--line);color:var(--muted)}
+  .tag.in{color:var(--ok);border-color:#24512e}.tag.out{color:var(--accent);border-color:#1f3a56}
+  .tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+  .tabs button{background:none;border:1px solid var(--line);color:var(--muted);padding:5px 11px;border-radius:999px;cursor:pointer}
+  .tabs button.on{color:var(--txt);border-color:var(--accent)}
+  .msg{max-width:680px;white-space:pre-wrap;word-break:break-word}
+  input,select{background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:7px 9px;border-radius:7px;font-size:13px}
+  textarea{background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:8px 9px;border-radius:7px;font-size:13px;width:100%;font-family:inherit;resize:vertical}
+  input[type=checkbox]{width:18px;height:18px}
+  .fld{display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--line)}
+  .fld:last-child{border-bottom:0}
+  .fld label{color:var(--muted)}
+  .fld .hint{grid-column:2;font-size:12px;color:var(--muted);margin-top:-4px}
+  .empty{color:var(--muted);padding:14px 0}
+  .err{color:var(--bad);font-size:13px;min-height:18px}
+  .login{position:fixed;inset:0;background:rgba(8,10,14,.94);display:flex;align-items:center;justify-content:center;z-index:20}
+  .login .box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;width:330px}
+  .hide{display:none}
+  code{background:var(--panel2);padding:1px 6px;border-radius:6px;font-size:12px}
+  pre{background:#0b0e12;border:1px solid var(--line);border-radius:8px;padding:10px;max-height:320px;overflow:auto;font-size:12px}
+
+/* ★ v4.5.3：设置页排版——卡片最小宽度、字段两列对齐、表格可横向滚动 */
+.settings-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));align-items:start}
+.settings-grid.wide{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.settings-grid .card{min-width:0}
+.fld{grid-template-columns:minmax(110px,130px) minmax(0,1fr);column-gap:14px;row-gap:4px;align-items:start}
+/* ★ v6.4.1：复选框行实测比容器宽 7px（scrollWidth 528 / clientWidth 521），
+   是 label 内 "checkbox + 开" 不换行导致。允许换行并让子项可收缩。 */
+.fld > *{min-width:0}
+.fld label{font-size:12px;line-height:1.5;padding-top:8px;display:flex;flex-wrap:wrap;
+  align-items:center;gap:6px;max-width:100%}
+.fld label input[type=checkbox]{width:auto;min-width:0;flex:0 0 auto}
+.fld input:not([type=checkbox]),.fld select,.fld textarea{width:100%;min-width:0}
+.fld .hint{grid-column:2;margin-top:0;line-height:1.45}
+  @media(max-width:640px){.fld{grid-template-columns:minmax(0,1fr)}main{padding:12px}
+    table{font-size:12px}
+    input:not([type=checkbox]),select,textarea{min-height:44px;font-size:14px}
+    .row .v{max-width:62%}}
+/* ★ v4.0.4 排版修正：长文本不再把卡片撑出横向滚动条 */
+td,th{word-break:break-word;overflow-wrap:anywhere}
+.card{overflow-x:auto}
+.row>*{min-width:0}
+.row .k{flex:0 0 auto}
+.row .v{text-align:right;overflow-wrap:anywhere;word-break:break-word;max-width:72%}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.scroll{max-height:560px;overflow:auto}
+.hint2{color:var(--muted);font-size:12px}
+select{max-width:100%}
+/* 2026-12-08（五审 P2-02）：浮层默认不吃指针事件，否则 390px 下会挡住下方保存按钮。 */
+#toastBox{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;pointer-events:none;
+  z-index:30;max-width:min(420px,90vw)}
+.toast{pointer-events:auto;background:var(--panel2);border:1px solid var(--accent);color:var(--txt);padding:10px 12px;
+  border-radius:10px;font-size:13px;line-height:1.5;box-shadow:0 6px 24px rgba(0,0,0,.45);
+  transition:opacity .2s;-webkit-user-select:text;user-select:text}
+.toast.ok{border-color:var(--ok)} .toast.err{border-color:var(--bad)}
+.timeline-list{max-height:380px;overflow:auto;border:1px solid var(--line);border-radius:10px;
+  padding:6px 10px;margin-top:6px;background:rgba(255,255,255,.015)}
+.tl-row{display:flex;gap:10px;padding:6px 2px;border-bottom:1px dashed var(--line);font-size:13px}
+.tl-row:last-child{border-bottom:0}
+.tl-row .k{flex:0 0 92px;font-variant-numeric:tabular-nums}
+.tl-row .v{flex:1;min-width:0}
+.tl-title{font-size:12px;color:var(--muted);margin-top:10px}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;background:rgba(110,168,255,.12);
+  border:1px solid rgba(110,168,255,.3);font-size:12px;color:var(--txt);white-space:nowrap}
+.section-nav{position:sticky;top:0;z-index:5;display:flex;gap:6px;flex-wrap:wrap;
+  padding:8px 0 10px;margin:-4px 0 8px;background:linear-gradient(var(--bg) 70%,transparent)}
+.section-nav a{font-size:12px;color:var(--muted);text-decoration:none;padding:4px 9px;
+  border:1px solid var(--line);border-radius:999px;background:var(--panel)}
+.section-nav a:hover{color:var(--txt);border-color:var(--accent)}
+.maint-group{display:grid;grid-template-columns:84px minmax(0,1fr);gap:8px;align-items:start;
+  padding:8px 0;border-bottom:1px dashed var(--line)}
+.maint-group:last-child{border-bottom:0}
+.maint-label{font-size:12px;color:var(--muted);padding-top:7px}
+.maint-btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.danger-zone .maint-label{color:var(--bad)}
+@media(max-width:900px){.card{padding:12px}.row{flex-wrap:wrap}
+  .row .v{max-width:100%;text-align:left}.section-nav{position:static}}
+button,.section-nav a{min-width:44px;min-height:44px}
+.section-nav a{display:inline-flex;align-items:center}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled,select:disabled,input:disabled{opacity:.65;cursor:not-allowed}
+.row>span,.card,.bar>*{min-width:0;overflow-wrap:anywhere}
+input,textarea{max-width:100%}
+.pill{white-space:normal;overflow-wrap:anywhere}
+.row>label{color:var(--muted)}
+.card .field-error{display:block;color:var(--bad)}
+[aria-invalid="true"]{border-color:var(--bad)}
+.stack-table{table-layout:fixed}
+.stack-table input:not([type=checkbox]),.stack-table select{width:100%;min-width:0}
+.stack-table .cell-label{display:none}
+.cell-actions{display:flex;flex-wrap:wrap;gap:6px}
+.persona-switch{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.persona-switch select{flex:1 1 160px;width:auto}
+#kbDialog{--dialog-bg:#161b22;--dialog-input:#1b222b;--dialog-text:#e6edf3;--dialog-label:#a8b4c0;--dialog-line:#596777;
+  background:var(--dialog-bg);color:var(--dialog-text);border:1px solid var(--dialog-line);
+  border-radius:12px;padding:16px;width:min(620px,calc(100% - 24px));max-height:90vh}
+#kbDialog::backdrop{background:rgba(0,0,0,.55)}
+#kbDialog h3{margin:0 0 12px;color:var(--dialog-text)}
+#kbDialog label{display:block;color:var(--dialog-label)}
+#kbDialog input,#kbDialog textarea,#kbDialog button{background:var(--dialog-input);color:var(--dialog-text);border-color:var(--dialog-line)}
+#kbDialog input,#kbDialog textarea{display:block;width:100%;margin:4px 0 12px}
+#kbDialog textarea{min-height:clamp(110px,30vh,220px)}
+#kbDialog .field-error{color:var(--dialog-text)}
+@media(prefers-color-scheme:light){
+  #kbDialog{--dialog-bg:#fff;--dialog-input:#f4f6f8;--dialog-text:#202832;--dialog-label:#465364;--dialog-line:#6d7783}
+}
+@media(max-width:1050px){
+  .stack-table{display:block}
+  .stack-table thead{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .stack-table tbody{display:grid;gap:10px}
+  .stack-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;
+    padding:10px;border:1px solid var(--line);border-radius:8px}
+  .stack-table td{display:block;min-width:0;padding:0;border:0}
+  .stack-table td:first-child,.stack-table td:last-child,.stack-table .cell-wide{grid-column:1/-1}
+  .stack-table .cell-label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+}
+@media(max-width:640px){
+  header{position:static}
+  .fld .hint{grid-column:1}
+  .stack-table tr{grid-template-columns:minmax(0,1fr)}
+  .tabs,nav{flex-wrap:wrap}
+  .maint-group{grid-template-columns:minmax(0,1fr)}
+}
+/* ProjectA administration workspace */
+:root{--bg:#f5f7f5;--panel:#fff;--panel2:#f9faf9;--line:#dae1dc;--txt:#1b2929;--muted:#52625f;--accent:#186857;--ok:#146b51;--warn:#866015;--bad:#a13c34;color-scheme:light}
+body{font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;min-height:100vh;display:grid;grid-template-columns:216px minmax(0,1fr);grid-template-rows:56px 1fr;font-size:14px}
+body>[hidden],#view [hidden],#view .card[hidden],#view .grid[hidden]{display:none!important}
+#shellNav{background:#182a29;color:#ebf3ee;grid-row:1 / 3;display:flex;flex-direction:column;padding:22px 14px;position:sticky;top:0;height:100vh;z-index:10}
+#shellNav .brand{display:flex;align-items:center;gap:10px;padding:0 9px 27px;font-weight:700;font-size:21px}
+.brandMark{display:grid;place-items:center;width:31px;height:31px;border:1px solid #90b8a9;border-radius:7px;background:#d5ecdc;color:#163b30}
+svg.uiIcon{width:19px;height:19px;display:inline-block;vertical-align:middle;flex:none;stroke-width:1.7}
+#nav{display:grid;gap:5px;border:0;background:transparent;padding:0;overflow:visible}
+#nav button,#openFind{width:100%;display:flex;gap:12px;align-items:center;justify-content:start;color:#c9d6d1;background:transparent;border:0;border-radius:6px;padding:11px 13px;box-shadow:none;font:inherit;cursor:pointer}
+#nav button:hover,#openFind:hover{background:#27423d}
+#nav button.on{background:#315449;color:#fff;box-shadow:inset 3px 0 #9ed6a9;font-weight:600}
+#openFind{font-size:13px;border:1px solid #48615b;margin-bottom:21px;min-height:40px}
+.navFooter{margin-top:auto;padding:13px 10px 0;border-top:1px solid #3b514c;color:#b8c7c2;font-size:12px}
+body>header{grid-column:2;position:sticky;top:0;z-index:6;padding:6px 27px;background:#fff;border-color:var(--line);gap:12px;flex-wrap:nowrap}
+header .state{font-size:13px}header .btn{white-space:nowrap}
+#menuNav{display:none}
+.workspace{grid-column:2;min-width:0;width:100%;padding:26px clamp(16px,3.5%,48px) 54px;max-width:1600px;margin:0 auto}
+.crumb{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px}
+.crumb .uiIcon{width:14px;height:14px}
+h1{font-size:28px;line-height:1.35;margin:7px 0 15px;font-weight:680}
+#subNav{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;border-bottom:1px solid #d0dbd4;padding-bottom:6px;margin-bottom:20px}
+#subNav button{background:transparent;color:var(--muted);border:0;border-radius:4px;padding:6px 10px;font:inherit;font-size:13px;min-height:36px;cursor:pointer}
+#subNav [aria-current=page]{color:#145e49;background:#dfede3;font-weight:650}
+main#view{padding:0;margin:0;max-width:none;min-width:0}
+#view>.card,#view>.grid>.card{border:0;border-bottom:1px solid var(--line);background:var(--panel);border-radius:0;padding:16px 19px;margin:0 0 12px}
+#view>.grid{gap:1px;background:var(--line);border:1px solid var(--line);margin-bottom:14px}
+#view>.grid>.card{margin:0}
+#view>.summaryNumbers{grid-template-columns:repeat(4,minmax(0,1fr));background:#d7e3dc;border:1px solid #ccdad1;border-radius:6px;overflow:hidden}
+#view>.summaryNumbers>.card{position:relative;background:#eef5ef;border:0;padding:12px 16px}
+.metricLink{position:absolute;right:8px;top:7px;border:0;background:none;color:#49695b;cursor:pointer}
+.big{font-family:Inter,"Segoe UI",sans-serif;font-size:29px;line-height:1.4;font-variant-numeric:tabular-nums;font-weight:600}
+.card h3{font-weight:650;font-size:15px;color:#203a32;margin:0 0 11px}
+.summaryNumbers .card h3{font-size:13px;color:#41634e;margin-bottom:0}
+.btn{color:var(--txt);background:white;border:1px solid #cdd8d1;border-radius:5px;font-weight:500}
+.btn.on,.btn.primary{color:#fff;border-color:#235c47;background:#235c47}
+.btn.danger{background:#fff8f7;color:#9e332c;border-color:#e4bcb8}
+.btn.warn{background:#fff3d7;color:#71500b}
+:focus-visible{outline:3px solid #3b8a71;outline-offset:2px}
+button:disabled{cursor:not-allowed;opacity:.58}
+th{background:#f4f7f4;color:#40584c;font-weight:600} td,th{padding:9px 8px}
+.big,td{font-variant-numeric:tabular-nums}
+.fld{grid-template-columns:minmax(125px,24%) minmax(0,1fr);border-color:#e5ebe6}
+input,select,textarea{border:1px solid #bdcdc3;border-radius:5px;background:white;color:var(--txt);font-family:inherit}
+input[type=checkbox]{accent-color:#216c51}
+pre,.actionDialog output{background:#f1f5f2;color:#1e342b;white-space:pre-wrap;overflow-wrap:anywhere}
+#sec-config{display:block;background:transparent!important;border:0!important}#sec-config>.card{padding:20px}
+#view .section-nav{display:none}
+#view .card{min-width:0;overflow-x:auto}
+#view #sec-maint .maint-group{margin:7px 0 0;border:0;border-top:1px solid var(--line);border-radius:0;background:white}
+#view #sec-maint .danger-zone{background:#fff7f5}
+.toolList{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:7px}
+dialog.actionDialog,#pageFinder,#kbDialog{width:min(500px,calc(100vw - 32px));max-height:80vh;padding:22px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--txt);box-shadow:0 12px 40px #162c2326}
+dialog::backdrop{background:#14281e66}
+dialog h2{font-size:19px;margin:0 0 12px}dialog label{display:block;margin:10px 0}
+dialog label input,#searchPages{width:100%;display:block;margin-top:4px}
+.actionDialog output{display:block;max-height:220px;overflow:auto;margin-top:12px}
+.actionDialog form>.btn{margin-right:8px}
+#foundPages{display:grid;gap:2px;max-height:48vh;overflow:auto;margin-top:12px}
+.finderItem{text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line);padding:10px;color:var(--txt);cursor:pointer}
+.finderItem:hover{background:#eff5f0}
+#pageFinder .bar{justify-content:space-between}
+.usage-table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
+.usage-scroll-hint{display:none;color:var(--muted);font-size:12px;margin:0 0 6px}
+.login{background:#eaf0ed;z-index:30}
+.login .box{border:1px solid var(--line);border-radius:8px;background:#fff}
+#restartBanner{grid-column:2;position:static!important;grid-row:2}
+body:has(#restartBanner) .workspace{grid-row:3}body:has(#restartBanner) #shellNav{grid-row:1/4}
+@media(max-width:900px){
+  body{grid-template-columns:172px minmax(0,1fr)} #shellNav{padding:17px 9px}.workspace{padding:20px 16px 40px}body>header{padding:6px 13px}
+  #view>.summaryNumbers{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .usage-table-scroll table{min-width:860px;table-layout:auto}
+  .usage-table-scroll th,.usage-table-scroll td{white-space:nowrap;word-break:normal;overflow-wrap:normal}
+  .usage-scroll-hint{display:block}
+}
+@media(max-width:690px){
+  body{display:block}body>header{position:sticky;padding:5px 8px;gap:6px;flex-wrap:wrap}
+  header #hint,header #ver{display:none}header .btn{padding:4px 7px;min-width:36px;min-height:36px}
+  #menuNav{display:inline-flex;align-items:center;justify-content:center}
+  #shellNav{display:none;position:fixed;top:49px;bottom:0;width:min(240px,80vw);height:auto;box-shadow:4px 0 20px #28413338}
+  #shellNav.show{display:flex}.workspace{padding:15px 10px 38px}h1{font-size:24px}
+  #subNav{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin;margin-bottom:12px;gap:1px 4px;padding-bottom:8px}
+  #subNav button{flex:0 0 auto;white-space:nowrap;padding:5px 8px}
+  #view>.card,#view>.grid>.card{padding:12px}#view .fld{grid-template-columns:1fr}
+  #view .fld .hint{grid-column:1}#view .bar>input,#view .bar>select{max-width:100%}
+  .workspace>*{max-width:100%}#view>.grid:not(.summaryNumbers){grid-template-columns:minmax(0,1fr)}
+}
+
+</style>
+</head>
+<body><aside id="shellNav"><div class="brand"><span class="brandMark"><svg class="uiIcon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>ProjectA</div><button type="button" id="openFind"><svg class="uiIcon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><span>查找功能</span></button><nav id="nav" aria-label="主导航"></nav><div class="navFooter">本机控制台</div></aside><header><button class="btn" id="menuNav" aria-label="展开主导航"><svg class="uiIcon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></svg></button>
+  <span class="dot" id="dot"></span><span class="state" id="state">连接中…</span>
+  <span class="muted" id="hint"></span><span class="grow"></span>
+  <button class="btn" id="bPause">暂停</button>
+  <button class="btn" id="bPro">主动</button>
+  <button class="btn" id="bDry">干跑</button>
+  <span class="muted" id="ver"></span>
+</header>
+<div class="workspace"><div class="crumb">ProjectA <svg class="uiIcon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg> <span id="crumb"></span></div><h1 id="pageTitle"></h1><div id="subNav" role="navigation" aria-label="工作页"></div><main id="view"></main></div><dialog id="pageFinder" aria-label="查找功能"><div class="bar"><h2>查找功能</h2><button id="closeFind" class="btn">关闭</button></div><input id="searchPages" aria-label="功能名称" placeholder="输入功能名称"><div id="foundPages"></div></dialog>
+
+<div class="login" id="login"><div class="box">
+  <h2 style="margin:0 0 6px;font-size:17px">ProjectA 控制台</h2>
+  <p class="muted" style="font-size:13px;margin:0 0 12px">访问码在 <code>data/console.access</code></p>
+  <input id="code" aria-label="访问码" type="password" autocomplete="current-password" placeholder="访问码" style="width:100%;margin-bottom:10px">
+  <button class="btn" id="loginBtn" style="width:100%">进入</button>
+  <div class="err" role="alert" id="loginErr"></div>
+</div></div>
+
+<script>
+const TABS=[{id:'overview',label:'总览'},{id:'chat',label:'对话'},{id:'group',label:'群记忆'},{id:'import',label:'记忆导入'},{id:'biz',label:'商家'},{id:'persona',label:'人格'},{id:'cost',label:'成本'},{id:'settings',label:'设置'}];
+let tab='overview', sub='msg', csrf='', S=null, CFG=null, CT=null, CT_DRAFT=null, pChat='', pProfile='', msgChat='', groupChat='', impChat='', msgLimit=80, BIZ_CFG=null, BIZ_RULES=null, GROUPS_EDIT=null, MODE_DATA=null, AUDIT_OPEN=false, TASK_FILTER='recent', REM_FILTER='pending';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=t=>t||'—';
+/* 秒级时间戳 → 本地时间文本（后端个别接口给的是秒，不是已格式化字符串） */
+const tsf=v=>v?new Date(Number(v)*1000).toLocaleString('zh-CN',{hour12:false}):'—';
+let SHOW_RAW=false;
+/* ★ v6.5.2（P1-01/02）：`vSettings()` 的数据要跨作用域给 render() 里的绑定用。
+   原来 `pers` / `v4core` 是 vSettings 的局部变量，而「添加联系人」「对比当前版本」
+   两个按钮的绑定写在 render() 里——根本拿不到，点击直接抛
+   `pers is not defined` / `v4core is not defined`。提升成模块级。 */
+let PERS=null, V4CORE=null;
+const maskTxt=(v,n=90)=>{
+  let x=String(v??'');
+  if(!SHOW_RAW){
+    /* ★ v6.4.1（P1 隐私）：原正则 `[A-Za-z]:\\` 只认反斜杠，而 Python 侧大量输出
+       正斜杠路径 → 审计页实测直接把用户名与目录结构显示出来。
+       现在同时接受 / 与 \，并补一条「…/Users/<名>」兜底。 */
+    x=x.replace(/wxid_[A-Za-z0-9_-]+/g,'wxid_***')
+       .replace(/[A-Za-z]:[\\/][^\s|，,；;）)】]+/g,'<本机路径>')
+       .replace(/(?:[\\/]Users[\\/]|~[\\/])[^\s|，,；;\\/]+/g,'<用户目录>')
+       .slice(0,n)+(x.length>n?'…':'');
+  }
+  return x;
+};
+
+async function api(p,o={}){
+  const r=await fetch(p,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(o.headers||{})},...o});
+  let d; try { d=await r.json(); } catch(e) { throw Error('服务返回格式错误'); }
+  /* ★ v4.0.4：会话过期时把登录框重新弹出来，而不是卡在"读取失败：Error" */
+  if(r.status===401){ const lg=$('#login'); if(lg) lg.classList.remove('hide'); throw new Error('登录已过期，请重新输入访问码'); }
+  if(!r.ok) throw Object.assign(new Error(d.detail||('HTTP '+r.status)),{fields:d.fields});
+  if(d && (d.ok===false || d.partial)) throw Error(d.detail||d.error||(d.problems||[]).join('；')||'操作未完整完成，请查看审计记录');
+  if(o.method==='POST') draftTouched=false;
+  return d;
+}
+const post=(p,b)=>api(p,{method:'POST',headers:{'x-csrf':csrf},body:JSON.stringify(b)});
+
+const studioIcons={"LayoutDashboard": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\"/><rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\"/></svg>", "MessagesSquare": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z\"/><path d=\"M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1\"/></svg>", "BookOpen": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/></svg>", "Store": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5\"/><path d=\"M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244\"/><path d=\"M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05\"/></svg>", "SlidersHorizontal": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M10 5H3\"/><path d=\"M12 19H3\"/><path d=\"M14 3v4\"/><path d=\"M16 17v4\"/><path d=\"M21 12h-9\"/><path d=\"M21 19h-5\"/><path d=\"M21 5h-7\"/><path d=\"M8 10v4\"/><path d=\"M8 12H3\"/></svg>", "Wrench": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z\"/></svg>", "Search": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/></svg>", "Menu": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 5h16\"/><path d=\"M4 12h16\"/><path d=\"M4 19h16\"/></svg>", "Activity": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"/></svg>", "ArrowUpRight": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 7h10v10\"/><path d=\"M7 17 17 7\"/></svg>", "ChevronRight": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m9 18 6-6-6-6\"/></svg>", "PanelsTopLeft": "<svg class=\"uiIcon\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M9 21V9\"/></svg>"};
+function studioIcon(name){return studioIcons[name]||'';}
+// ProjectA console navigation. The route keeps its source renderer and selected region.
+const sections = [
+  {name:'工作台', icon:'LayoutDashboard', pages:[
+    ['dashboard','运行总览','overview','summary'],['reminders','提醒计划','overview','#rText'],
+    ['goals','目标与复盘','overview','title:目标与复盘'],['audit','审计记录','overview','#auditMore'],
+    ['cost','模型用量','cost','all']]},
+  {name:'会话', icon:'MessagesSquare', pages:[
+    ['messages','会话消息','chat','sub:msg'],['summary','会话总结','chat','sub:sum'],
+    ['tasks','后台任务','chat','sub:task'],['outbox','待发队列','chat','sub:out'],['proactive','主动记录','chat','sub:pro'],
+    ['contacts','联系人','settings','#sec-contacts'],['rooms','群白名单','settings','#sec-groups'],['modes','会话模式','settings','#sec-modes']]},
+  {name:'人格与记忆',icon:'BookOpen', pages:[
+    ['profiles','档案与绑定','persona','all'],['group-digest','群摘要','group','#gmSel'],
+    ['group-timed','群定时提醒','group','#gmSel,#gmRText'],['group-daily','群每日提醒','group','#gmSel,#gmDTime'],
+    ['import','记忆导入','import','all'],['v4','记忆引擎','settings','#v4Save'],['scene','角色核心与场景','settings','#v4SceneSave']]},
+  {name:'商家',icon:'Store', pages:[
+    ['handoff','人工接管','biz','title:待人工|待跟进|送达未知'],['knowledge','知识库','biz','#kbTitle'],
+    ['customers','客户资料','biz','#bindSel'],['rules','资料与跟进规则','biz','#bizRuleHost_intake,#bizRuleHost_followups'],
+    ['business','商家设置','biz','#bizCfgSave'],['data','会话数据','biz','#dataSel']]},
+  {name:'系统设置',icon:'SlidersHorizontal', pages:[
+    ['connections','连接状态','settings','#sec-basic'],['authorization','任务执行词','settings','#sec-phrase'],
+    ['cfg-llm','模型与接口','settings','cfg:llm'],['cfg-wechat','微信与会话','settings','cfg:wechat'],
+    ['cfg-proactive','主动聊天','settings','cfg:proactive'],['cfg-humanize','回复节奏','settings','cfg:humanize'],
+    ['cfg-sender','发送限流','settings','cfg:sender'],['cfg-persona','人格与模式','settings','cfg:persona'],
+    ['cfg-agent','任务适配器','settings','cfg:agent'],['cfg-memory','记忆参数','settings','cfg:memory'],
+    ['cfg-growth','成长计划','settings','cfg:growth'],['cfg-business','商家参数','settings','cfg:business'],
+    ['cfg-other','其他参数','settings','cfg:other']]},
+  {name:'维护',icon:'Wrench', pages:[
+    ['service','服务与备份','settings','maint:0,4'],['diagnostics','诊断与资源','settings','maint:1'],
+    ['versions','版本与导入导出','settings','maint:2,rollback'],['send-test','测试消息','settings','maint:3'],
+    ['tools','数据维护工具','extra','extra']]}
+];
+const pages=sections.flatMap(g=>g.pages.map(p=>({key:p[0],name:p[1],tab:p[2],region:p[3],group:g})));
+let activePage=pages.find(p=>p.key===location.hash.slice(1))||pages[0];
+let draftTouched=false;
+function readRoute(){
+  tab=activePage.tab;
+  if(activePage.region.startsWith('sub:')) sub=activePage.region.slice(4);
+}
+function switchPage(key){
+  const page=pages.find(p=>p.key===key);
+  if(!page||page===activePage) return;
+  if(draftTouched && !confirm('离开当前页面并放弃尚未保存的输入？')) return;
+  draftTouched=false;
+  CT_DRAFT=null;
+  activePage=page;
+  readRoute();
+  if(location.hash!=='#'+key) history.pushState({},'','#'+key);
+  render();
+  document.querySelector('#shellNav').classList.remove('show');
+  window.scrollTo(0,0);
+}
+window.addEventListener('popstate',()=>{
+  activePage=pages.find(p=>p.key===location.hash.slice(1))||pages[0];
+  draftTouched=false;
+  readRoute();
+  render();
+});
+function shellNavigation(){
+  const root=document.getElementById('nav');
+  if(!root.children.length){
+    for(const group of sections){
+      const a=document.createElement('button');
+      a.type='button'; a.dataset.group=group.name;
+      a.innerHTML=studioIcon(group.icon)+'<span>'+esc(group.name)+'</span>';
+      a.onclick=()=>switchPage(group.pages[0][0]);
+      root.append(a);
+    }
+  }
+  for(const a of root.children){
+    const on=a.dataset.group===activePage.group.name;
+    a.classList.toggle('on',on);
+    if(on) a.setAttribute('aria-current','true'); else a.removeAttribute('aria-current');
+  }
+  document.getElementById('crumb').textContent=activePage.group.name;
+  document.getElementById('pageTitle').textContent=activePage.name;
+  const subs=document.getElementById('subNav'); subs.replaceChildren();
+  for(const [key,name] of activePage.group.pages){
+    const b=document.createElement('button'); b.type='button'; b.textContent=name;
+    if(key===activePage.key) b.setAttribute('aria-current','page');
+    b.onclick=()=>switchPage(key); subs.append(b);
+  }
+  if(matchMedia('(max-width:690px)').matches){
+    const current=subs.querySelector('[aria-current="page"]');
+    if(current){
+      const navRect=subs.getBoundingClientRect();
+      const currentRect=current.getBoundingClientRect();
+      if(currentRect.left<navRect.left) subs.scrollLeft-=navRect.left-currentRect.left;
+      else if(currentRect.right>navRect.right) subs.scrollLeft+=currentRect.right-navRect.right;
+    }
+  }
+  document.title=activePage.name+' · ProjectA';
+}
+function setVisible(node, visible){
+  if(node) node.hidden=!visible;
+}
+function mountWorkspace(view){
+  const region=activePage.region;
+  if(region==='extra') return;
+  const children=Array.from(view.children);
+  if(region==='summary'){
+    const stats=children.find(c=>c.classList.contains('grid'));
+    if(stats){
+      stats.classList.add('summaryNumbers');
+      const shortcuts=['messages','tasks','outbox','reminders'];
+      [...stats.children].forEach((item,i)=>{
+        const button=document.createElement('button');
+        button.type='button'; button.className='metricLink';
+        button.setAttribute('aria-label','打开'+item.querySelector('h3').textContent);
+        button.innerHTML=studioIcon('ArrowUpRight');
+        button.onclick=()=>switchPage(shortcuts[i]); item.append(button);
+      });
+      view.prepend(stats);
+    }
+    children.forEach(c=>setVisible(c,c===stats||c.classList.contains('grid')||c===children[0]||c.querySelector('#auditMore')));
+    return;
+  }
+  if(region==='all') return;
+  if(region.startsWith('sub:')){
+    setVisible(view.querySelector('.tabs'),false);
+    return;
+  }
+  if(region.startsWith('maint:')){
+    children.forEach(c=>setVisible(c,c.id==='sec-maint'));
+    const maint=document.getElementById('sec-maint'), parts=region.slice(6).split(',');
+    [...maint.children].forEach(c=>{
+      if(c.matches('.maint-group')){
+        const k=[...maint.querySelectorAll('.maint-group')].indexOf(c);
+        setVisible(c,parts.includes(String(k)));
+      }else setVisible(c,c.tagName==='H3'||c.tagName==='PRE'||parts.includes('rollback'));
+    });
+    return;
+  }
+  if(region.startsWith('cfg:')){
+    const id=region.slice(4);
+    children.forEach(c=>setVisible(c,c.id==='sec-config'));
+    [...document.querySelectorAll('#sec-config > .card')].forEach(c=>setVisible(c,c.querySelector('[data-save]')?.dataset.save===id));
+    return;
+  }
+  if(region.startsWith('title:')){
+    const names=region.slice(6).split('|');
+    children.forEach(c=>setVisible(c,names.some(n=>c.querySelector('h3')?.textContent.startsWith(n))));
+    return;
+  }
+  const selectors=region.split(',');
+  children.forEach(c=>setVisible(c,selectors.some(selector=>c.matches(selector)||c.querySelector(selector))||c.getAttribute('role')==='alert'||c.textContent.includes('读取失败：')&&c.querySelector('button[onclick]')));
+  if(activePage.tab==='group' && activePage.key!=='group-digest'){
+    const primary=view.querySelector('#gmSel')?.closest('.card');
+    [...(primary?.children||[])].forEach(el=>setVisible(el,el.querySelector('#gmSel')||el.matches('.bar')));
+    ['#gmUpd','#gmRebuild','#gmState'].forEach(s=>setVisible(primary?.querySelector(s),false));
+  }
+}
+const extraOps=[
+  ['配置快照差异','config_diff','name','快照文件名'],['恢复配置快照','config_restore','name','快照文件名','RESTORE'],
+  ['数据保留预览','retention_plan','days','保留天数'],['执行保留策略','retention_apply','days','保留天数','CLEAN'],
+  ['校验人格包','persona_validate','path','项目内文件路径'],['导入人格包','persona_import','path','项目内文件路径','导入'],
+  ['重建公开人格','persona_rebuild','','','重建'],['导入知识库','kb_import','path','项目内文件路径','导入'],
+  ['预览行业模板','industry_preview','id','模板 ID','','GET'],['数据库备份','db_backup','',''],
+  ['生成紧凑库副本','db_vacuum','','','备份'],['诊断服务','selfheal','','','','GET'],
+  ['运行修复动作','selfheal_repair','action','诊断结果中的动作','修复'],
+  ['更新配置状态','update_status','','','','GET'],['下载已校验更新','update_download','','','下载'],
+  ['应用已下载更新','update_apply','file','dist 中的文件名','UPDATE']
+];
+async function vExtra(){
+  return '<div class="card"><h3>数据与服务维护</h3><div class="toolList">'+extraOps.map(([name,op])=>'<button class="btn" data-tool="'+op+'">'+esc(name)+'</button>').join('')+'</div></div>';
+}
+function bindExtras(view){
+  for(const b of view.querySelectorAll('[data-tool]')) b.onclick=()=>{
+    const [name,op,key,label,phrase,method]=extraOps.find(row=>row[1]===b.dataset.tool);
+    const dialog=document.createElement('dialog');dialog.className='actionDialog';
+    const heading=document.createElement('h2');heading.textContent=name;dialog.setAttribute('aria-label',name);
+    const form=document.createElement('form'); dialog.append(heading,form);
+    function field(text){
+      const wrap=document.createElement('label'),input=document.createElement('input');
+      wrap.textContent=text;input.required=true;wrap.append(input);form.append(wrap);return input;
+    }
+    const input=key?field(label):null;
+    if(key==='days'){input.type='number';input.min='1';input.max='3650';input.value='90';}
+    const consent=phrase?field('输入 '+phrase+' 确认'):null;
+    const output=document.createElement('output');output.setAttribute('role','status');
+    const apply=document.createElement('button'),close=document.createElement('button');
+    apply.className='btn primary';apply.textContent=method==='GET'?'查看':'执行';
+    close.className='btn';close.textContent='关闭';close.type='button';close.onclick=()=>dialog.close();
+    form.append(apply,close,output); dialog.onclose=()=>{dialog.remove();b.focus();};
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(consent&&consent.value!==phrase){output.textContent='确认文字不匹配';return;}
+      const data={op};if(key) data[key]=key==='days'?Number(input.value):input.value.trim();
+      if(phrase) data.confirm=phrase;
+      apply.disabled=true;output.textContent='处理中…';
+      try{
+        const result=method==='GET'?await api('/api/delivery?'+new URLSearchParams(data)):await post('/api/delivery',data);
+        output.textContent=JSON.stringify(result,null,2);
+      }catch(err){output.textContent=err.message;}
+      finally{apply.disabled=false;}
+    };
+    document.body.append(dialog);dialog.showModal();
+  };
+}
+function startShell(){
+  readRoute();
+  const search=document.querySelector('#searchPages'),dialog=document.querySelector('#pageFinder');
+  function matches(){
+    const needle=search.value.trim().toLowerCase();
+    const results=document.querySelector('#foundPages');results.replaceChildren();
+    for(const p of pages.filter(p=>(p.name+' '+p.group.name+' '+p.key).toLowerCase().includes(needle))){
+      const b=document.createElement('button');b.type='button';b.className='finderItem';
+      b.textContent=p.group.name+' / '+p.name;b.onclick=()=>{dialog.close();switchPage(p.key);};results.append(b);
+    }
+    if(!results.children.length) results.textContent='没有匹配的页面';
+  }
+  document.querySelector('#openFind').onclick=()=>{search.value='';matches();dialog.showModal();search.focus();};
+  document.querySelector('#closeFind').onclick=()=>dialog.close();
+  search.oninput=matches;
+  document.querySelector('#menuNav').onclick=()=>document.querySelector('#shellNav').classList.toggle('show');
+  document.querySelector('#view').addEventListener('input',e=>{
+    if(e.target.matches('textarea,input:not([type=button])')) draftTouched=true;
+  });
+}
+
+
+function nav(){shellNavigation();}
+const row=(k,v,id)=>`<div class="row">${id?`<label for="${id}">${k}</label>`:`<span class="muted">${k}</span>`}<span>${v}</span></div>`;
+const card=(t,b)=>`<div class="card"><h3>${t}</h3>${b}</div>`;
+function table(head,rows,empty,stack=false){
+  return `<table${stack?' class="stack-table" role="table"':''}><thead role="rowgroup"><tr role="row">${head.map(h=>`<th scope="col" role="columnheader">${h}</th>`).join('')}</tr></thead><tbody role="rowgroup">${
+    rows.length?rows.join(''):`<tr role="row"><td role="cell" colspan="${head.length}" class="empty">${empty}</td></tr>`}</tbody></table>`;
+}
+function stackRow(cells){
+  return `<tr role="row">${cells.map(([label,html,wide])=>`<td role="cell"${wide?' class="cell-wide"':''}>${label?`<span class="cell-label" aria-hidden="true">${label}</span>`:''}${html}</td>`).join('')}</tr>`;
+}
+/* ★ v4.0.4：toast 改成右上角浮层，不再用 alert 打断操作（alert 会阻塞页面、
+   关掉之前看不到任何其它反馈，长流程里尤其难用） */
+function toast(msg,kind){
+  let box=document.getElementById('toastBox');
+  if(!box){box=document.createElement('div');box.id='toastBox';document.body.appendChild(box);}
+  const el=document.createElement('div');
+  el.className='toast'+(kind?' '+kind:'');
+  el.textContent=String(msg??'');
+  box.appendChild(el);
+  const ttl=kind==='err'?7000:3600;
+  setTimeout(()=>{el.style.opacity='0';setTimeout(()=>el.remove(),220);},ttl);
+}
+/* ★ v4.7.0：配置改完「重启后生效」原来只在 3.6 秒 toast 里，
+   用户很容易错过、以为改了没生效。改为顶部常驻横幅，直到用户关掉。 */
+function showRestartBanner(){
+  let b=document.getElementById('restartBanner');
+  if(!b){
+    b=document.createElement('div'); b.id='restartBanner';
+    b.style.cssText='position:sticky;top:0;z-index:60;background:#fff3cd;color:#7a5b00;padding:8px 14px;font-size:13px;border-bottom:1px solid #ffe08a;display:flex;align-items:center;gap:12px';
+    document.body.insertBefore(b, document.querySelector('header'));
+  }
+  b.innerHTML='<span>⚠ 部分配置需<strong>重启助手</strong>后才生效。请在「设置 → 维护」执行重启，或重启计划任务。</span><span style="flex:1"></span><button class="btn" id="restartBannerClose">知道了</button>';
+  b.querySelector('#restartBannerClose').onclick=()=>b.remove();
+}
+
+async function loadStatus(){
+  S=await api('/api/status');
+  const run=S.running,paused=S.paused;
+  $('#dot').className='dot '+(run?(paused?'pause':'on'):'');
+  $('#state').textContent=run?(paused?'运行中 · 已暂停':'正在运行'):'未运行';
+  $('#hint').textContent=S.heartbeat.age!=null?`心跳 ${S.heartbeat.age}s 前`:'';
+  $('#ver').textContent='v'+S.version;
+  $('#bPause').textContent=paused?'继续':'暂停';
+  $('#bPause').classList.toggle('warn',paused);
+  $('#bPro').classList.toggle('on',S.proactive.enabled);
+  $('#bDry').classList.toggle('on',S.sender.dry_run);
+}
+
+/* ---------------- 总览 ---------------- */
+async function vOverview(){
+  const [rs,ps,ob,gw,au]=await Promise.all([api('/api/reminders?limit=8'),api('/api/proactive?limit=6'),
+    api('/api/onboarding'),api('/api/growth').catch(()=>({goals:[]})),
+    api('/api/audit?limit=14'+(SHOW_RAW?'&full=1':'')).catch(()=>[])]);
+  const c=S.counts;
+  const obRows=ob.items.map(i=>`<div class="row"><span>${i.ok?'✅':'⬜'} ${i.label}</span>
+    <span class="muted" style="font-size:12px">${i.ok?'':'→ '+esc(i.hint)}</span></div>`).join('');
+  const _rs=REM_FILTER==='all'?(rs||[]):(rs||[]).filter(r=>r.status==='pending');
+  const rem=_rs.map(r=>`<tr><td>${esc((r.text||'').slice(0,40))}</td><td>${fmt(r.due)}</td>
+    <td style="white-space:nowrap">${esc(r.status_cn||r.status)}</td><td>${r.status==='pending'?`<button class="btn" data-cancel="${r.id}">取消</button>`:''}</td></tr>`);
+  const goalRows=(gw.goals||[]).map(g=>`<div class="row">
+      <span>${g.active?'●':'○'} ${esc(g.title)} <span class="muted">${g.cadence==='daily'?'每天':'每周'} ${esc(g.at_time||'')}</span></span>
+      <span class="muted">${g.all7?`${g.done7||0}/${g.all7} 次`:'未开始'}
+      ${g.active?`<button class="btn" data-goal="${g.id}" style="margin-left:8px">归档</button>`:''}</span></div>`).join('');
+  return `<div class="card" style="margin-bottom:12px"><h3>上线检查 ${ob.ready?'· 全部就绪':''}</h3>${obRows}</div>
+  <div class="card" style="margin-bottom:12px"><h3>目标与复盘（提升自己）</h3>
+    ${goalRows||'<div class="empty">还没立目标。在微信里说「我想每天早上七点跑步」即可。</div>'}</div>
+  <div class="grid">
+    ${card('消息',`<div class="big">${c.messages}</div><div class="muted">已入库（去重后）</div>`)}
+    ${card('任务',`<div class="big">${c.tasks}</div><div class="muted">累计任务会话</div>`)}
+    ${card('待发',`<div class="big">${c.outbox}</div><div class="muted">发送队列</div>`)}
+    ${card('待提醒',`<div class="big">${c.reminders}</div><div class="muted">尚未到点或未发出</div>`)}
+  </div>
+  <div class="card" style="margin-top:12px"><h3>提醒</h3>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <input id="rText" aria-label="提醒内容" placeholder="提醒内容（1–200 字）" style="flex:1;min-width:180px">
+      <input id="rWhen" aria-label="提醒时间" type="datetime-local" style="width:200px">
+      <button class="btn" id="rAdd">添加</button>
+    </div>
+    <div class="tabs" style="margin-bottom:8px">
+      ${[['pending','只看待发'],['all','全部']].map(([k,l])=>
+        `<button data-remf="${k}" class="${REM_FILTER===k?'on':''}">${l}</button>`).join('')}
+      <span class="hint2" style="margin-left:8px">共 ${(rs||[]).length} 条</span>
+    </div>
+    ${table(['内容','到期','状态',''],rem,'该范围内没有提醒')}
+  </div>
+  <div class="grid" style="margin-top:12px">
+    ${card('最近主动',table(['内容','时间'],ps.map(p=>`<tr><td>${esc((p.content||'').slice(0,36))}</td><td>${fmt(p.time)}</td></tr>`),'暂无记录'))}
+    ${card('最近异常',table(['动作','详情'],(S.recent_errors||[]).map(e=>`<tr><td style="white-space:nowrap">${esc(e.action)}</td><td>${esc(maskTxt(e.detail,70))}</td></tr>`),'没有异常记录'))}
+  </div>
+  <div class="card" style="margin-top:12px"><h3>最近审计（含记忆更新 / 发送 / 拦截）
+    <button class="btn" id="auditMore" style="font-size:12px">${AUDIT_OPEN?'收起':'展开全部'}</button>
+      <button class="btn" id="rawToggle" style="font-size:12px">${SHOW_RAW?'隐藏原文':'显示原文'}</button></h3>
+    <div class="hint2" style="margin-bottom:6px">默认遮住 wxid、本机路径与长文本；分享截图前建议保持遮挡。</div>
+    ${table(['时间','动作','详情'],(au||[]).slice(0, AUDIT_OPEN?200:8).map(a=>`<tr><td style="white-space:nowrap">${fmt(a.time)}</td>
+      <td>${esc(a.action)}</td><td>${esc(maskTxt(a.detail,110))}</td></tr>`),'暂无审计记录')}
+  </div>`;
+}
+
+/* ---------------- 对话 ---------------- */
+async function vChat(){
+  const chats=[...(S.contacts||[]).map(c=>({id:c.wxid,name:c.name})),
+    ...(S.groups||[]).map(g=>({id:g.chatroom||g.wxid,name:g.name||g.chatroom}))];
+  if(!msgChat && chats.length) msgChat=(S.target&&chats.some(c=>c.id===S.target))?S.target:chats[0].id;
+  const sel=`<div class="row" style="margin-bottom:8px"><label class="muted" for="msgSel">会话</label>
+    <select id="msgSel">${chats.map(c=>`<option value="${esc(c.id)}" ${c.id===msgChat?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>`;
+  const map={msg:['消息',()=>api('/api/messages?limit='+msgLimit+'&chat='+encodeURIComponent(msgChat))],
+             sum:['总结',()=>api('/api/memory?chat_id='+encodeURIComponent(msgChat))],
+             task:['任务',()=>api('/api/tasks?limit=30')],
+             out:['待发',()=>api('/api/outbox?limit=30')],pro:['主动',()=>api('/api/proactive?limit=30')]};
+  const data=await map[sub][1]();
+  const head=(sub==='msg'||sub==='sum')?sel:'';
+  const tabs=`<div class="tabs">${Object.entries(map).map(([k,[l]])=>
+    `<button data-s="${k}" class="${k===sub?'on':''}">${l}</button>`).join('')}</div>`;
+  let body='';
+  /* ★ v4.0.4：消息按时间升序（最新在最后一行）+ 显式标出「最新」时间。
+     原实现最新一条在最上面，人看聊天记录习惯看底部，容易误判成"日志停在旧日期"。 */
+  if(sub==='msg'){
+    const last=data.length?data[data.length-1].time:'—';
+    const first=data.length?data[0].time:'—';
+    body=`<div class="bar"><span class="hint2">共 ${data.length} 条 · 最新 <b>${esc(last)}</b> ·
+        最早 ${esc(first)}</span><span class="grow"></span>
+        <button class="btn" id="msgMore" ${data.length<msgLimit?'disabled':''}>加载更早</button>
+        <button class="btn" id="msgRefresh">刷新</button></div>
+      <div class="scroll" id="msgScroll">${table(['时间','方向','内容'],data.map(m=>`<tr><td style="white-space:nowrap">${fmt(m.time)}</td>
+      <td><span class="tag ${m.direction==='in'?'in':'out'}">${m.direction==='in'?'收到':'发出'}</span></td>
+      <td class="msg">${esc((m.content||'').slice(0,400))}</td></tr>`),'暂无消息')}</div>`;
+  }
+  if(sub==='task'){
+    /* ★ v6.4.1（P1）：任务页原来把 11 条一个多月前的"已超时"全铺出来，
+       用户会以为功能坏了。这里默认只看最近 7 天，并给"全部/失败"切换。 */
+    const _stCn={running:'运行中',done:'已完成',failed:'失败',cancelled:'已取消',stale:'已超时'};
+    const _now=Date.now();
+    const _f=(t)=>{
+      const ts=t.ts||t.created_at||0;
+      if(TASK_FILTER==='all') return true;
+      if(TASK_FILTER==='fail') return ['failed','stale','cancelled'].includes(t.status);
+      return !ts || (_now-Number(ts)*1000) < 7*86400*1000;
+    };
+    const _rows=data.filter(_f);
+    const _bar=`<div class="tabs" style="margin-bottom:8px">
+      ${[['recent','最近 7 天'],['all','全部'],['fail','未成功']].map(([k,l])=>
+        `<button data-tf="${k}" class="${TASK_FILTER===k?'on':''}">${l}</button>`).join('')}
+      <span class="hint2" style="margin-left:8px">共 ${data.length} 条，当前显示 ${_rows.length} 条</span></div>`;
+    body=_bar+table(['标题','状态','时间'],_rows.map(t=>`<tr><td>${esc((t.title||'').slice(0,56))}</td>
+      <td style="white-space:nowrap">${esc(_stCn[t.status]||t.status)}</td>
+      <td style="white-space:nowrap">${fmt(t.time)}</td></tr>`),'该范围内没有任务');
+  }
+  if(sub==='out') body=table(['内容','尝试','时间',''],data.map(o=>`<tr><td>${esc((o.content||'').slice(0,60))}</td>
+    <td>${o.attempts}</td><td>${fmt(o.time)}</td>
+    <td style="white-space:nowrap"><button class="btn" data-ob="retry" data-id="${o.id}">重试</button>
+    <button class="btn danger" data-ob="cancel" data-id="${o.id}">取消</button></td></tr>`),'队列为空');
+
+  if(sub==='out') body += `
+    <section id="outboxReview" aria-labelledby="outboxReviewTitle">
+      <div class="bar" style="margin-top:16px">
+        <h3 id="outboxReviewTitle" tabindex="-1">待核对消息</h3>
+        <button class="btn" id="outboxReviewRefresh" type="button">刷新待核对消息</button>
+      </div>
+      <p class="hint2">核对微信中的实际送达情况后，再将记录移出列表。</p>
+      <div id="outboxReviewStatus" role="status"></div>
+      <div id="outboxReviewError" role="alert" class="err"></div>
+      <div id="outboxReviewList"></div>
+      <dialog id="outboxReviewConfirm" class="actionDialog" aria-labelledby="outboxReviewConfirmTitle" aria-describedby="outboxReviewSelected outboxReviewConfirmText">
+        <form method="dialog">
+          <h3 id="outboxReviewConfirmTitle">移出待核对列表</h3>
+          <p id="outboxReviewSelected"></p>
+          <p id="outboxReviewConfirmText">请先核对该消息。移出列表只更新人工复核记录。</p>
+          <div class="bar">
+            <button class="btn" type="submit" value="cancel" autofocus>返回</button>
+            <button class="btn" type="submit" value="dismiss">确认已核对</button>
+          </div>
+        </form>
+      </dialog>
+    </section>`;
+  if(sub==='pro') body=table(['内容','时间'],data.map(p=>`<tr><td>${esc((p.content||'').slice(0,80))}</td>
+    <td>${fmt(p.time)}</td></tr>`),'暂无主动记录');
+  if(sub==='sum'){
+    const d=data.digest||{}; const st=data.stats||{};
+    const sec=(label,arr)=>(arr&&arr.length)?`<div class="row"><span class="k muted">${label}</span>
+      <span class="v">${arr.slice(0,12).map(esc).join('；')}</span></div>`:'';
+    const hist=(data.history_timeline||[]).map(x=>`<div class="tl-row"><span class="k muted">${esc(x.date||'?')}</span>
+      <span class="v">收到 ${x.inbound||0} · 发出 ${x.outbound||0} · 共 ${x.total||0} 条</span></div>`).join('');
+    const tls=(d.timeline||[]).map(x=>`<div class="tl-row"><span class="k muted">${esc(x.date||'?')}</span>
+      <span class="v">${esc(x.event||'')}</span></div>`).join('');
+    /* ★ v6.2.0：显示完整时间线，并标出实际读取的历史起止；不再只截最后 12 条。 */
+    body=`<div class="bar"><span class="hint2">读取范围 <b>${esc(tsf(st.first_ts))}</b> → <b>${esc(tsf(st.last_ts))}</b>
+      （${st.messages||0} 条） · 已整理到 <b>${esc(tsf(st.digest_until))}</b> ·
+      ${st.pending?`待整理 <b style="color:var(--warn)">${st.pending}</b> 条`:'已整理完'}</span></div>`
+      +sec('画像',d.user_profile)+sec('偏好',d.preferences)+sec('还没完',d.ongoing_threads)
+      +sec('常聊',d.recurring_topics)+sec('日期',d.important_dates)+sec('问过没下文',d.open_questions)
+      +(hist?`<div class="tl-title">完整聊天时间线（${(data.history_timeline||[]).length} 天，按天汇总全部消息）</div><div class="timeline-list">${hist}</div>`:'')
+      +(tls?`<div class="tl-title">摘要事件（模型整理出的 ${(d.timeline||[]).length} 条）</div><div class="timeline-list">${tls}</div>`:'<div class="empty">还没有摘要事件，点下面“更新记忆”或“整理全部聊天”</div>')
+      +`<div class="bar" style="margin-top:10px">
+          <button class="btn" id="sumUpd">更新记忆</button>
+          <button class="btn danger" id="sumAll">整理全部聊天</button>
+          <span class="muted" id="sumState"></span></div>`;
+  }
+  return tabs+head+`<div class="card">${body}</div>`;
+}
+
+/* ---------------- 记忆导入 ---------------- */
+async function vImport(){
+  const data=await api('/api/memory_import/options');
+  const list=(data.options||[]);
+  if(!list.some(c=>c.id===impChat)) impChat=list[0]?.id||'';
+  const cur=list.find(c=>c.id===impChat);
+  const hasHistory=Number(cur?.messages)>0;
+  const disabled=hasHistory?'':'disabled';
+  const sel=`<label for="impSel">会话</label><select id="impSel" ${list.length?'':'disabled'}>${list.map(c=>`<option value="${esc(c.id)}" ${c.id===impChat?'selected':''}>[${esc(c.kind)}] ${esc(c.name)}（${c.messages||0} 条）</option>`).join('')||'<option>暂无会话</option>'}</select>`;
+  return `<div class="card" style="margin-bottom:12px"><h3>导入本机历史（可选）</h3>
+    <div class="hint2" style="margin-bottom:10px">默认只从助手安装后开始记忆。这里可以显式选择某个好友/群，把本机微信里已有的历史补进记忆；不选就不导入。</div>
+    <div class="bar">${sel}
+      <label for="impRange">导入范围</label><select id="impRange" ${disabled}>
+        <option value="0">全部本机历史</option>
+        <option value="365">最近一年</option>
+        <option value="30">最近 30 天</option>
+        <option value="custom">自定义起始时间</option>
+      </select>
+      <input id="impCustom" aria-label="导入起始时间" type="datetime-local" class="hide" ${disabled}>
+      <button class="btn" id="impPreview" ${disabled}>预览条数</button>
+      <button class="btn danger" id="impStart" ${disabled}>导入并重建</button>
+    </div>
+    <div class="hint2" style="margin-bottom:8px">${cur?`当前：${esc(cur.kind)} ${esc(cur.name)} · ${hasHistory?`本机 ${cur.messages} 条 · ${esc(cur.time_range||'日期范围未知')}`:'本机暂无历史消息（0 条）'}`:'暂无已配置的可导入会话。'}</div>
+    <pre id="impOut" class="hide"></pre>
+  </div>`;
+}
+
+/* ---------------- 群记忆 ---------------- */
+async function vGroup(){
+  const groups=(S.groups||[]).map(g=>({id:g.chatroom||g.wxid,name:g.name||g.chatroom}));
+  if(!groups.some(g=>g.id===groupChat)) groupChat=groups[0]?.id||'';
+  const noGroup=!groupChat;
+  const disabled=noGroup?'disabled':'';
+  let data={count:0,days_data:[]};
+  let grem=[], gdaily=[];
+  /* 2026-12-08（五审 P2-01）：原来 catch 静默吞掉，HTTP 500 与"真的没有数据"
+     在界面上一模一样（都显示 0 / 没有提醒）。这里记录失败项，供下方渲染失败态。 */
+  const loadErr=[];
+  if(groupChat){
+    try{ data=await api('/api/group_memory?chat_id='+encodeURIComponent(groupChat)+'&days=365&limit=365'); }
+    catch(e){ loadErr.push('群记忆'); }
+    try{ grem=await api('/api/reminders?chat_id='+encodeURIComponent(groupChat)+'&limit=20'); }
+    catch(e){ loadErr.push('提醒'); }
+    try{ gdaily=await api('/api/group_reminders?chat_id='+encodeURIComponent(groupChat)); }
+    catch(e){ loadErr.push('每日提醒'); }
+  }
+  const days=(data.days_data||[]).slice().sort((a,b)=>String(b.day).localeCompare(String(a.day)));
+  /* 2026-12-08（五审 P2-01）：读失败必须与"真的没有"区分开，否则 500 会被当成空数据。 */
+  const loadErrBar=loadErr.length?`<div class="card" style="border-color:var(--bad)">读取失败：${loadErr.map(esc).join("、")}（接口返回错误，不是"没有数据"）<button onclick="location.reload()" style="margin-left:8px">重新加载</button></div>`:"";
+  const sel=`<label for="gmSel" class="muted">群聊</label><select id="gmSel" ${disabled}>${groups.map(g=>`<option value="${esc(g.id)}" ${g.id===groupChat?'selected':''}>${esc(g.name)}</option>`).join('')||'<option>暂无配置的群</option>'}</select>`;
+  /* ★ v6.4.1（P2）：解析失败的群成员昵称原来直接显示 wxid_xxx，摘要里"谁说的"辨认不出。
+     统一替换成"某位群友"；摘要正文里残留的 wxid 也一并替换。 */
+  const nm=s=>String(s||'').replace(/wxid_[A-Za-z0-9_-]+/g,'某位群友');
+  const rows=days.map(d=>`<tr><td style="white-space:nowrap">${esc(d.day)}</td>
+    <td class="msg">${esc(nm((d.summary||'')).slice(0,600))}</td>
+    <td>${esc(nm((d.topics||[]).join('；')))}</td>
+    <td>${esc(nm((d.members||[]).join('、')))}</td></tr>`);
+  const gname=(groups.find(g=>g.id===groupChat)||{}).name||groupChat;
+  const gremRows=grem.map(r=>`<tr><td>${esc((r.text||'').slice(0,80))}</td><td style="white-space:nowrap">${fmt(r.due)}</td>
+    <td style="white-space:nowrap">${esc(r.status_cn||r.status)}</td><td>${r.status==='pending'?`<button class="btn" data-gmrcancel="${r.id}">取消</button>`:''}</td></tr>`);
+  const gdRows=gdaily.map(r=>`<tr><td>${esc(r.time_hm||'')}</td><td>${esc((r.text||'').slice(0,80))}</td>
+    <td>${r.enabled?'启用':'停用'}</td><td><button class="btn danger" data-gmdel="${r.id}">删除</button></td></tr>`);
+  const dailyCard=`${loadErrBar}<div class="card" style="margin-bottom:12px"><h3>群每日提醒（仅控制台设置）</h3>
+    <div class="hint2" style="margin-bottom:8px">${noGroup?'配置群后可设置每日提醒。':`每天到点在「${esc(gname)}」发这句话；同一分钟只发一次，不经过聊天指令。`}</div>
+    <div class="bar">
+      <label for="gmDTime">每日时间</label><input id="gmDTime" type="time" value="21:00" ${disabled}>
+      <label for="gmDText">每日提醒内容</label><input id="gmDText" placeholder="每天要说的一句话（1–200 字）" ${disabled}>
+      <button class="btn" id="gmDAdd" ${disabled}>添加每日提醒</button>
+    </div>
+    ${noGroup?'':`<div class="scroll">${table(['时间','内容','状态',''],gdRows,'这个群还没有每日提醒')}</div>`}
+  </div>`;
+  const remCard=`<div class="card" style="margin-bottom:12px"><h3>群定时提醒（仅控制台设置）</h3>
+    <div class="hint2" style="margin-bottom:8px">${noGroup?'配置群后可设置定时提醒。':`到点在「${esc(gname)}」发这句话；不经过聊天指令，不会触发任务。`}</div>
+    <div class="bar">
+      <label for="gmRText">定时提醒内容</label><input id="gmRText" placeholder="一句提醒（1–200 字）" ${disabled}>
+      <label for="gmRWhen">提醒日期时间</label><input id="gmRWhen" type="datetime-local" ${disabled}>
+      <button class="btn" id="gmRAdd" ${disabled}>添加群提醒</button>
+    </div>
+    ${noGroup?'':`<div class="scroll">${table(['内容','到期','状态',''],gremRows,'这个群还没有定时提醒')}</div>`}
+  </div>`;
+  return `<div class="card" style="margin-bottom:12px"><h3>群聊长期记忆（每天一份摘要，默认看 365 天）</h3>
+    <div class="bar">${sel}
+      <button class="btn" id="gmUpd" ${disabled}>更新今天</button>
+      <button class="btn danger" id="gmRebuild" ${disabled}>重建最近一年</button>
+      <span class="muted" id="gmState">${noGroup?'未配置群':`${data.count||0} 天摘要`}</span>
+    </div>
+    ${noGroup?'<p class="hint2">群白名单为空，群记忆和提醒暂不可用。</p><button class="btn" id="gmConfigure" data-configure-group>配置第一个群</button>':`
+    <div class="hint2" style="margin-bottom:8px">从群实际接入当天开始记忆，不回补安装前历史；原始消息全量保留，摘要是索引。</div>
+    <div class="scroll">${table(['日期','摘要','话题','成员'],rows,'还没有群日摘要；先点“更新今天”或“重建最近一年”')}</div>`}
+  </div>` + remCard + dailyCard;
+}
+
+/* ---------------- 商家 ---------------- */  /* v4.7.0：原注释误写「人格」，本函数实为商家页 */
+/* v4.8.0：商家模式完整配置——标量项走 schema 白名单，结构化项走专用 API。 */
+function bizFieldHtml(f){
+  const v=f.value, p=f.path;
+  // ★ v6.5.14（第三次全盘审核 P0-01）：原来写 `<label for="${id}">`，而本函数作用域里
+  //   根本没有 id 变量 —— 商家页一渲染就抛 ReferenceError「id is not defined」，
+  //   整页白屏，知识库/规则/转接全部不可操作。
+  //   这里按 path 生成稳定的控件 id，label 与控件真正关联（也顺带修了无障碍）。
+  const fid = 'bizf_' + String(p || '').replace(/[^A-Za-z0-9_-]+/g, '_');
+  let ctl='';
+  if(f.type==='bool') ctl=`<div><input type="checkbox" id="${fid}" data-bizpath="${p}" ${v?'checked':''}></div>`;
+  else if(f.type==='select') ctl=`<select id="${fid}" data-bizpath="${p}">${(f.options||[]).map(([k,l])=>
+      `<option value="${k}" ${String(v)===k?'selected':''}>${l}</option>`).join('')}</select>`;
+  else if(f.type==='int'||f.type==='float') ctl=`<input id="${fid}" data-bizpath="${p}" type="number" step="1"
+      value="${esc(v??'')}" ${f.min!=null?`min="${f.min}"`:''} ${f.max!=null?`max="${f.max}"`:''}>`;
+  else if(f.type==='json') ctl=`<textarea id="${fid}" data-bizpath="${p}" style="width:100%;height:56px"
+      placeholder='{"case_no":"案号"}'>${esc(JSON.stringify(v||{},null,1))}</textarea>`;
+  else ctl=`<input id="${fid}" data-bizpath="${p}" value="${esc(v??'')}">`;
+  return `<div class="fld"><label for="${fid}">${f.label}</label>${ctl}
+    ${f.help?`<div class="hint">${f.help}</div>`:''}</div>`;
+}
+function bizRuleRows(rows,kind){
+  const list=(rows||[]);
+  const fields=kind==='intake'?[['key','字段名'],['label','显示名'],['question','追问话术'],['required','必填','checkbox']]:
+    [['name','规则名'],['base_field','基准字段'],['offset_hours','偏移（小时）','number'],['template','模板']];
+  const body=list.map((r,i)=>stackRow([...fields.map(([key,label,type='text'])=>[label,
+    `<input type="${type}" aria-label="第 ${i+1} 行${label}" data-rule="${kind}" data-i="${i}" data-k="${key}"
+      ${type==='checkbox'?(r[key]!==false?'checked':''):`value="${esc(r[key]??(type==='number'?0:''))}"`}>`]),
+    ['',`<button class="btn danger" data-ruledel="${kind}" data-i="${i}" aria-label="删除第 ${i+1} 行">删</button>`]]));
+  return `${table([...fields.map(f=>f[1]),'操作'],body,'还没有配置，点「添加一行」开始。',true)}
+    <div class="bar" style="margin-top:8px">
+      <button class="btn" data-ruleadd="${kind}">添加一行</button>
+      <button class="btn" data-rulesave="${kind}">保存${kind==='intake'?'资料字段':'跟进规则'}</button>
+      <span class="muted" id="ruleMsg_${kind}"></span></div>`;
+}
+async function vBiz(){
+  const [kb,hs,fu,uk,cfg,rules]=await Promise.all([
+    api('/api/kb'),api('/api/handoffs'),api('/api/followups?hours=72'),api('/api/unknown'),
+    api('/api/config'),api('/api/business/rules').catch(()=>({intake:[],followups:[]}))]);
+  BIZ_CFG=cfg; BIZ_RULES=rules;
+  const bizFields=cfg.fields.filter(f=>f.group==='business');
+  const categories=[['一、身份与称谓',/shop_name|staff_title|owner_title|guest_title|\.enabled$/],
+    ['二、通知与时段',/handoff|notify|report|digest|quiet|dedupe|lead_hours|business_hours/],
+    ['三、跟进窗口',/followup|follow_up|grace/],['四、知识库与高级',/.*/]];
+  const bizHtml=categories.map(([name,pattern])=>{
+    const fields=bizFields.filter(f=>categories.find(([,re])=>re.test(f.path))?.[1]===pattern);
+    return fields.length?`<h4 style="grid-column:1/-1;margin:10px 0 2px">${name}</h4>${fields.map(bizFieldHtml).join('')}`:'';
+  }).join('');
+  const configCard=`<div class="card" style="margin-bottom:12px"><h3>商家模式配置</h3>
+    <div class="hint2" style="margin-bottom:10px">改完点「保存商家配置」；多数项需重启助手生效。
+    身份段与知识库都没配时，整条商家链路保持静默，个人陪伴不受影响。
+    <b>同一批配置在「设置 → 配置 → 商家模式」也能改，两处写的是同一份。</b></div>
+    <div class="grid settings-grid wide">${bizHtml}</div>
+    <div style="margin-top:10px"><button class="btn" id="bizCfgSave">保存商家配置</button>
+      <span class="muted" id="bizCfgMsg"></span></div>
+  </div>
+  <div class="card" style="margin-bottom:12px"><h3>资料收集字段</h3>
+    <div class="hint2" style="margin-bottom:8px">客人绑定里缺哪些资料，按这里逐项问。字段名用英文/拼音，显示名与追问话术按行业改。</div>
+    <div id="bizRuleHost_intake">${bizRuleRows(rules.intake,'intake')}</div></div>
+  <div class="card" style="margin-bottom:12px"><h3>跟进规则</h3>
+    <div class="hint2" style="margin-bottom:8px">按绑定里的日期字段触发。偏移为负数表示提前多少小时（例 退房日 -18）。</div>
+    <div id="bizRuleHost_followups">${bizRuleRows(rules.followups,'followups')}</div></div>`;
+  /* ★ v6.4.1（P2）：客户绑定/数据审计只针对"一对一客人"，群不该出现在这里。 */
+  const chats=[...(S.contacts||[]).map(c=>({id:c.wxid,name:c.name}))]
+    .filter(c=>!String(c.id).endsWith('@chatroom'));
+  const kbRows=kb.map(k=>stackRow([['范围',esc(k.scope)],['标题',esc(k.title)],
+    ['内容',esc((k.content||'').slice(0,60)),true],['',`<div class="cell-actions"><button class="btn" data-kbedit="${esc(k.id)}" aria-label="编辑知识：${esc(k.title)}">编辑</button>
+    <button class="btn danger" data-kbdel="${esc(k.id)}" aria-label="删除知识：${esc(k.title)}">删除</button></div>`]]));
+  const hsRows=hs.map(h=>`<tr><td>${fmt(h.time)}</td><td>${esc(h.detail)}</td>
+    <td>${h.paused?'暂停中':'已恢复'}</td>
+    <td><button class="btn" data-resume="${esc(h.chat_id||'')}">恢复</button></td></tr>`);
+  return configCard + `<div class="card"><h3>知识库</h3>
+    <div class="bar"><label for="kbScope">范围</label><input id="kbScope" placeholder="门店/业务名" style="width:140px">
+      <label for="kbTitle">标题</label><input id="kbTitle" placeholder="如：入住时间"></div>
+    <label for="kbContent">内容</label><textarea id="kbContent" placeholder="只写事实，不写推测" rows="3"></textarea>
+    <div class="bar"><button class="btn" id="kbAdd">新增知识</button></div>
+    ${table(['范围','标题','内容','操作'],kbRows,'还没有知识条目',true)}
+    <div class="muted" style="margin-top:6px">知识库为空时，助手不会凭空回答业务问题。</div>
+  </div>
+  <p class="hint2">商家接待支持已设为商家模式的私聊，以及群白名单内的<b>商家客户群</b>。普通聊天群不走商家知识或商家转人工。
+    商家客户群按所配知识范围答复，留空使用店铺默认；默认仅在 @ 助手时触发，未 @ 不回复。需要转人工时会告知客户，并按配置通知负责人。</p>
+  <button class="btn" data-configure-group>配置群白名单</button>
+  <div class="card"><h3>客户绑定</h3>
+    <div class="bar"><label for="bindSel">私聊客户</label><select id="bindSel">${chats.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>
+      <button class="btn" id="bindLoad">读取</button></div>
+    <label for="bindJson">客户绑定内容</label><textarea id="bindJson" placeholder='{"scope":"民宿A","guest_name":"客人","fields":{"房号":"302"}}'
+      style="width:100%;height:90px;margin-top:6px"></textarea>
+    <button class="btn" id="bindSave" style="margin-top:6px">保存绑定</button>
+  </div>
+  <div class="card"><h3>待人工</h3>
+    ${table(['时间','会话/原因','状态',''],hsRows,'暂无转人工记录')}
+  </div>
+  <div class="card"><h3>待跟进（未来 72 小时）
+    <span class="tag" style="background:#fff4e5;color:#8a5a00;font-size:12px;margin-left:6px">到期自动发送（dry_run 时只演练）</span></h3>
+    ${table(['时间','名称','会话','内容'],fu.map(f=>`<tr><td style="white-space:nowrap">${esc(f.due)}</td><td>${esc(f.name)}</td>
+      <td>${esc(f.chat_id)}</td><td>${esc(f.template)}</td></tr>`),'没有到期的跟进（或未配置 followups）')}
+    <div class="hint2" style="margin-top:6px">到点会<b>真的发送</b>（走与聊天相同的发送通道；<code>dry_run</code> 打开时只演练、
+      不标已发）。营业时间外不发，会在营业时间内补发；暂停的会话不发。</div>
+  </div>
+  <div class="card"><h3>送达未知（需人工确认）</h3>
+    ${table(['时间','会话/原因'],uk.map(u=>`<tr><td>${fmt(u.time)}</td><td>${esc((u.detail||'').slice(0,80))}</td></tr>`),'没有未知送达')}
+    <div class="muted" style="margin-top:6px">提交阶段异常、可能已发出；系统不会自动重试，避免双发。</div>
+  </div>
+  <div class="card"><h3>数据与审计</h3>
+    <div class="bar"><label for="dataSel">审计会话</label><select id="dataSel">${chats.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>
+      <button class="btn" id="dataExport">导出该会话</button>
+      <button class="btn danger" id="dataDelete">删除该会话数据</button></div>
+    <div class="muted" style="margin-top:6px">删除 = 消息 + 绑定 + 长期记忆，不可恢复。</div>
+  </div>`;
+}
+
+async function vPersona(){
+  const chats=[...(S.contacts||[]).map(c=>({id:c.wxid,name:c.name,kind:'私聊'})),
+    ...(S.groups||[]).map(g=>({id:g.chatroom||g.wxid,name:g.name||g.chatroom,kind:'群聊'}))];
+  /* ★ F-064：pChat 是人格页唯一选中的会话状态；失效/为空时回落到首个有效会话或空串，
+     write 入口在无有效选择时零请求。 */
+  if(!chats.some(c=>c.id===pChat)) pChat=chats.length?chats[0].id:'';
+  const cid=pChat;
+  const pers=await api('/api/personas');
+  const objs=pers.objects||[];
+  const curObj=objs.find(o=>o.id===cid)||{};
+  if(!pProfile) pProfile=curObj.profile||pers.default||'';
+  const prof=pProfile;
+  const profiles=pers.profiles||[];
+  const plabel=id=>(profiles.find(x=>x.id===id)||{}).label||id||'—';
+  const sid=x=>{x=String(x||''); return x.length>12?x.slice(0,5)+'***'+x.slice(-4):x;};
+  const objRows=objs.map((o,i)=>{
+    const opts=profiles.filter(x=>!x.allowed_chats.length||x.allowed_chats.includes(o.id))
+      .map(x=>`<option value="${esc(x.id)}" ${x.id===o.profile?'selected':''}>${esc(x.label)}</option>`).join('');
+    /* ★ v6.4.1（P2）：原来「当前人格」和「切换为」是两列、默认值相同，看着像两件事。
+       合并成「当前 A → [下拉]」，只有真的改了才需要点保存。 */
+    return stackRow([['对象',`<b>${esc(o.name)}</b><div class="hint2">${esc(o.kind)} · ${esc(sid(o.id))}</div>`],
+      ['人格',`<div class="persona-switch"><span class="pill">当前：${esc(plabel(o.profile))}</span>
+        <label for="personaBind${i}">改为</label><select id="personaBind${i}" data-pobj="${esc(o.id)}" aria-label="为 ${esc(o.name)} 选择人格">${opts}</select></div>`],
+      ['',`<div class="cell-actions"><button class="btn" data-pbind="${esc(o.id)}" aria-label="保存 ${esc(o.name)} 的人格切换">保存切换</button>
+        <button class="btn" data-pview="${esc(o.id)}" data-prof="${esc(o.profile)}" aria-label="查看或编辑 ${esc(o.name)} 的档案">查看/编辑</button></div>`]]);
+  });
+  const pOpts=profiles.map(x=>`<option value="${esc(x.id)}" ${x.id===pProfile?'selected':''}>${esc(x.label)}</option>`).join('');
+  let mem=null, memErr='';
+  try{ if(cid) mem=await api('/api/memory?chat_id='+encodeURIComponent(cid)); }catch(e){ memErr=(e&&e.message)||'读取失败'; }
+  const [p,ed,bio,cor]=await Promise.all([
+    api('/api/persona?profile='+encodeURIComponent(prof)),
+    api('/api/persona/edit?profile='+encodeURIComponent(prof)),
+    api('/api/persona/material?kind=bio&profile='+encodeURIComponent(prof)),
+    api('/api/persona/material?kind=corpus&profile='+encodeURIComponent(prof))
+  ]);
+  const lines=v=>(v||[]).join('\n');
+  const f=(id,label,val,ph='')=>`<div class="fld"><label for="${id}">${label}</label><input id="${id}" value="${esc(val??'')}" placeholder="${ph}"></div>`;
+  const ta=(id,label,val,rows=4)=>`<div class="fld"><label for="${id}">${label}</label><textarea id="${id}" rows="${rows}">${esc(lines(val))}</textarea><div class="hint">一行一条</div></div>`;
+  const d=mem&&mem.digest||{};
+  const sec=(label,arr)=>(arr&&arr.length)?`<div class="row"><span class="k muted">${label}</span>
+    <span class="v">${arr.map(esc).join('；')}</span></div>`:'';
+  const hist=(mem&&mem.history_timeline||[]).map(x=>`<div class="tl-row"><span class="k muted">${esc(x.date||'?')}</span>
+    <span class="v">收到 ${x.inbound||0} · 发出 ${x.outbound||0} · 共 ${x.total||0} 条</span></div>`).join('');
+  const tls=(d.timeline||[]).map(x=>`<div class="tl-row"><span class="k muted">${esc(x.date||'?')}</span>
+    <span class="v">${esc(x.event||'')}</span></div>`).join('');
+  const st=mem&&mem.stats||{};
+  const memCard=`<div class="card" style="margin-bottom:12px"><h3>总结与时间线 · ${esc((chats.find(c=>c.id===cid)||{}).name||cid||'—')}</h3>
+    <div class="bar">
+      <label for="memSel">查看会话</label><select id="memSel">${chats.map(c=>`<option value="${esc(c.id)}" ${c.id===cid?'selected':''}>${esc(c.name)}</option>`).join('')}</select>
+      <button class="btn" id="memUpd">更新记忆</button>
+      <button class="btn danger" id="memRebuild">整理全部聊天</button>
+      <span class="muted" id="memState"></span>
+    </div>
+    ${memErr?`<div class="err" role="alert">记忆读取失败：${esc(memErr)}</div>`:''}
+    <div class="hint2" style="margin-bottom:8px">
+      读取范围：<b>${esc(tsf(st.first_ts))}</b> → <b>${esc(tsf(st.last_ts))}</b>（${st.messages||0} 条） ·
+      已整理到 <b>${esc(tsf(st.digest_until))}</b> ·
+      ${st.pending?`待整理 <b style="color:var(--warn)">${st.pending}</b> 条`:'已整理完'}
+    </div>
+    ${sec('画像',d.user_profile)}${sec('偏好',d.preferences)}${sec('还没完',d.ongoing_threads)}
+    ${sec('常聊',d.recurring_topics)}${sec('日期',d.important_dates)}${sec('问过没下文',d.open_questions)}
+    ${hist?`<div class="tl-title">完整聊天时间线（${(mem.history_timeline||[]).length} 天，按天汇总全部消息）</div><div class="timeline-list">${hist}</div>`:''}
+    ${tls?`<div class="tl-title">摘要事件（模型整理出的 ${(d.timeline||[]).length} 条）</div><div class="timeline-list">${tls}</div>`:'<div class="empty">还没有摘要事件，点「更新记忆」或「整理全部聊天」</div>'}
+    ${(mem&&mem.snapshots||[]).length?`<div class="hint2" style="margin-top:6px">快照：${mem.snapshots.map(s=>esc(s.time)+'('+esc(s.reason)+')').join('、')}</div>`:''}
+  </div>`;
+  return `<div class="card"><h3>对象人格绑定</h3>
+    <div class="hint2" style="margin-bottom:8px">每个私聊/群聊可独立选择档案；只显示该档案允许的会话。保存后下一轮生效。</div>
+    ${table(['对象','人格（当前 → 改为）','操作'],objRows,'没有会话',true)}
+    <div class="bar" style="margin-top:10px">
+      <label for="pProfileSel" class="muted">编辑档案</label>
+      <select id="pProfileSel">${pOpts}</select>
+      <span class="pill">${esc(p.profile.name||'—')} · ${esc(p.profile.age||'—')}</span>
+      <span class="hint2">产物 ${(p.artifacts||[]).length} 个 · ${esc(p.engine||'')}</span>
+    </div>
+  </div>
+  ${memCard}
+  <div class="card"><h3>${esc(plabel(pProfile))} · 人格基本信息</h3>
+    ${f('pe_name','名字',ed.name)}${f('pe_pref','别名 / 称呼',ed.preferred_name)}
+    ${f('pe_age','年龄',ed.age)}${f('pe_gender','性别',ed.gender)}${f('pe_job','职业',ed.occupation)}
+    ${ta('pe_traits','性格（能预测动作的描述）',ed.traits,6)}
+    ${ta('pe_flaws','缺点',ed.flaws,3)}${ta('pe_catch','口头禅',ed.catchphrases,3)}
+    ${ta('pe_neverdo','绝不做',ed.never_do,3)}${ta('pe_neversay','绝不说',ed.never_say,3)}
+    ${f('pe_len','说话长度',ed.sentence_length,'例如：短句为主')}
+    <div class="bar" style="margin-top:10px"><button class="btn" id="peSave">仅保存</button>
+      <button class="btn" id="peCompile">保存并编译</button>
+      <button class="btn" id="peDraft">从材料起草（预览）</button></div><pre id="peOut" class="hide"></pre>
+  </div>
+  <div class="card" style="margin-top:12px" id="personaMaterials"><h3>材料 · ${esc(plabel(pProfile))}</h3>
+    <p class="hint2">从传记文件导入材料并保存，再点上方「保存并编译」。需要按章指定日期时，在该档案的人格材料目录准备 <code>chapter_dates.yaml</code> 后再编译。</p>
+    <div class="fld"><label for="peBio">传记 bio.md</label><textarea id="peBio" rows="6">${esc((bio.text||'').slice(0,300000))}</textarea>
+      <div class="hint">${ed.has_bio?`已有 ${ed.bio_chars} 字符`:'还没有'}；可粘贴或选文件导入</div></div>
+    <div class="bar"><label for="peBioFile">导入传记文件</label><input type="file" id="peBioFile" accept=".md,.txt">
+      <button class="btn" id="peBioSave">保存传记</button></div>
+    <div class="fld"><label for="peCorpus">语料 corpus.yaml</label><textarea id="peCorpus" rows="5">${esc((cor.text||'').slice(0,300000))}</textarea>
+      <div class="hint">YAML 列表；${ed.has_corpus?`已有 ${ed.corpus_chars} 字符`:'还没有'}</div></div>
+    <div class="bar"><label for="peCorpusFile">导入语料文件</label><input type="file" id="peCorpusFile" accept=".yaml,.yml,.txt">
+      <button class="btn" id="peCorpusSave">保存语料</button></div>
+  </div>
+  <div class="grid" style="margin-top:12px">
+    ${card(`编译产物（${(p.artifacts||[]).length}）`,(p.artifacts||[]).map(a=>
+      `<div class="row"><span>${esc(a.file)}</span><span class="muted">${a.chars} 字</span></div>`).join('')||'<div class="empty">尚未编译</div>')}
+    ${card('记忆快照',table(['#','时间','原因'],(p.snapshots||[]).map(s=>`<tr><td>${s.id}</td>
+      <td>${fmt(s.time)}</td><td>${esc(s.reason||'—')}</td></tr>`),'暂无快照'))}
+  </div>`;
+}
+
+/* ---------------- 设置 ---------------- */
+function fieldHtml(f){
+  const v=f.value, p=f.path, id='f_'+p.replace(/\./g,'_');
+  const attrs=`id="${id}" data-path="${p}"`;
+  let ctl='';
+  if(f.type==='bool') ctl=`<div><input type="checkbox" ${attrs} ${v?'checked':''}></div>`;
+  else if(f.type==='select'){
+    /* ★ v6.4.1（P0 防御）：配置值不在选项里时，<select> 会静默显示第一项，
+       用户一点保存就把配置改成了别的东西（实测 v4 被显示成 v3 并可一键降级）。
+       这里显式加一条「未知值」并标红禁用，让"配置与界面不一致"可见而不是被吞掉。 */
+    const opts=f.options||[];
+    const known=opts.some(([k])=>String(v)===k);
+    const unknown=known?'':`<option value="${esc(v)}" selected>未知值：${esc(v??'（空）')}（请重新选择）</option>`;
+    ctl=`<select ${attrs} ${known?'':'data-unknown="1"'}>${unknown}${opts.map(([k,l])=>
+      `<option value="${k}" ${String(v)===k?'selected':''}>${l}</option>`).join('')}</select>`
+      + (known?'':'<div class="hint" style="color:#c0392b">当前配置值不在可选项中，直接保存会改写它</div>');
+  }
+  else if(f.type==='list') ctl=`<input ${attrs} value="${esc((v||[]).join(', '))}">`;
+  else if(f.type==='json') ctl=`<textarea ${attrs} style="width:100%;height:56px"
+      placeholder='{"case_no":"案号"}'>${esc(JSON.stringify(v||{},null,1))}</textarea>`;
+  else if(f.type==='secret') ctl=`<input ${attrs} type="password" placeholder="${esc(v||'未配置')}">`;
+  else if(f.type==='int'||f.type==='float') ctl=`<input ${attrs} type="number" step="${f.type==='int'?'1':'0.01'}"
+      value="${esc(v??'')}" ${f.min!=null?`min="${f.min}"`:''} ${f.max!=null?`max="${f.max}"`:''}>`;
+  else ctl=`<input ${attrs} value="${esc(v??'')}">`;
+  return `<div class="fld"><label for="${id}">${f.label}</label>${ctl}
+    ${f.help?`<div class="hint">${f.help}</div>`:''}</div>`;
+}
+async function vSettings(){
+  const [st,cn,cfg,cts,ag,pers,modes,v4,v4core]=await Promise.all([api('/api/settings'),api('/api/connections'),
+    api('/api/config'),api('/api/contacts'),api('/api/agents').catch(()=>({adapters:[]})),
+    api('/api/personas').catch(()=>({profiles:[],default:''})),
+    api('/api/modes').catch(()=>({contacts:[],mode_types:[]})),
+    (activePage.key==='v4'?api('/api/v4'):Promise.resolve({settings:{},contacts:[]})),
+    (activePage.key==='scene'?api('/api/v4/core'):Promise.resolve({}))]);
+  CFG=cfg; CT=cts; MODE_DATA=modes; PERS=pers; V4CORE=v4core;
+  const agRows=(ag.adapters||[]).map(a=>`<div class="row"><span class="muted">${esc(a.name)}</span>
+    <span class="${a.configured?'':'muted'}">${a.configured?'已就绪':'未配置'}${
+      a.detail?` · ${esc(String(a.detail).slice(0,40))}`:''}${
+      a.error?` · ${esc(String(a.error).slice(0,40))}`:''}</span></div>`).join('');
+  const ctsUse = CT_DRAFT || cts;
+  const groups=cfg.groups.map(([gid,label])=>{
+    const fs=cfg.fields.filter(f=>f.group===gid);
+    return card(label, fs.map(fieldHtml).join('')+`<div style="margin-top:10px"><button class="btn" data-save="${gid}">保存本组</button></div>`);
+  }).join('');
+  const contactRows=ctsUse.map((c,i)=>{
+    const attrs=(key,label)=>`data-ci="${i}" data-k="${key}" aria-label="联系人 ${i+1}：${label}"`;
+    const input=(key,label)=>`<input ${attrs(key,label)} value="${esc(c[key])}">`;
+    const select=(key,label,options)=>`<select ${attrs(key,label)}>${options.map(([value,text])=>
+      `<option value="${esc(value)}" ${(c[key]??'')===value?'selected':''}>${esc(text)}</option>`).join('')}</select>`;
+    const relations=['stranger','acquaintance','friend','close_friend','lover','family','best_friend','colleague','idol'];
+    return stackRow([['微信标识',input('wxid','微信标识')],['备注名',input('name','备注名')],
+      ['模式',select('mode','模式',[['full','可派任务'],['chat_only','只聊天']])],
+      ['关系',select('relation','关系',relations.map(r=>[r,r]))],
+      ['人格',select('profile','人格',(pers.profiles||[]).map(p=>[p.id,p.label||p.id]))],
+      ['记忆',select('v4_memory_mode','记忆',[['compact','精简'],['full','完整']])],
+      ['引擎',select('v4_engine','引擎',[['','跟随全局'],['v4','v4'],['v3','v3（灰度/回滚）']])],
+      ['',`<button class="btn danger" data-del="${i}" aria-label="删除联系人 ${i+1}">删除</button>`]]);
+  });
+  const budget=(key,id,help)=>{
+    const field=v4.budget_fields?.[key];
+    if(!field) return '';
+    const value=v4.settings?.[key]??field.default;
+    return `<div class="fld"><label for="${id}">${esc(field.label)}</label><div>
+      <input id="${id}" data-budget="${key}" type="number" required min="${field.min}" max="${field.max}" step="1"
+        value="${esc(value)}" aria-describedby="${id}Hint ${id}Error">
+      <div id="${id}Hint" class="hint2">${help}（${field.min.toLocaleString('zh-CN')}–${field.max.toLocaleString('zh-CN')} 的整数）</div>
+      <span id="${id}Error" class="field-error" aria-live="polite"></span></div></div>`;
+  };
+  const periodsLabel='故事分期（仅角色）', alterLabel='人格实例（仅角色）';
+  const modeRows=(MODE_DATA.contacts||[]).map((c,i)=>{
+    const rp=c.mode_type==='roleplay', hasPeriods=Boolean(c.periods?.length), id=`modePeriod${i}`;
+    const attrs=(key,label)=>`data-mt-wxid="${esc(c.wxid)}" data-mt="${key}" aria-label="${label}：${esc(c.name||c.wxid)}"`;
+    const options=(all,value)=>(all||[]).map(x=>`<option value="${esc(x.id)}" ${value===x.id?'selected':''}>${esc(x.label)}</option>`).join('');
+    return stackRow([['会话',`${esc(c.name)}<div class="hint2">${esc(c.wxid)} · ${esc(c.profile)}</div>`],
+      ['模式',`<select ${attrs('mode_type','模式')}>${MODE_DATA.mode_types.map(([v,l])=>`<option value="${esc(v)}" ${c.mode_type===v?'selected':''}>${esc(l)}</option>`).join('')}</select>`],
+      [periodsLabel,`<select id="${id}" ${attrs('period',periodsLabel)} data-has-periods="${hasPeriods}" aria-describedby="${id}Hint" ${rp&&hasPeriods?'':'disabled'}>
+        <option value="">${hasPeriods?'最新分期':'无可选分期'}</option>${options(c.periods,c.period)}</select>
+        <div class="hint2" id="${id}Hint" ${rp?'':'hidden'}>${hasPeriods?'可选择已编译的分期，或跟随最新分期。':
+          '该档案没有可选分期。先导入含分期日期的人格材料并编译，再返回选择。 <button type="button" class="btn" data-period-profile="'+esc(c.profile)+'">前往人格材料</button>'}</div>`],
+      [alterLabel,`<select ${attrs('alter',alterLabel)} ${rp?'':'disabled'}><option value="">主格</option>${options(c.alters,c.alter)}</select>`]]);
+  });
+  return `<div class="section-nav">
+    <a href="#sec-basic">常用</a><a href="#sec-contacts">联系人</a><a href="#sec-modes">三种模式</a>
+    <a href="#sec-phrase">执行词</a><a href="#sec-config">配置</a><a href="#sec-maint">维护</a>
+    <a href="#sec-groups">群白名单</a></div>
+  <div class="grid settings-grid" id="sec-basic">
+    ${card('运行开关',
+      row('暂停回复',`<button class="btn ${st.paused?'warn':''}" data-sw="paused" data-v="${st.paused?0:1}">${st.paused?'已暂停':'运行中'}</button>`)+
+      row('主动聊天',`<button class="btn ${st.proactive?'on':''}" data-sw="proactive" data-v="${st.proactive?0:1}">${st.proactive?'开':'关'}</button>`)+
+      row('干跑模式',`<button class="btn ${st.dry_run?'warn':''}" data-sw="dry_run" data-v="${st.dry_run?0:1}">${st.dry_run?'开':'关'}</button>`))}
+    ${card('模型（只读·编辑见下方「模型与接口」）',row('模型',esc(cn.llm.model))+row('接口',esc(cn.llm.base_url))+row('密钥',cn.llm.key)+
+      `<div style="margin-top:8px"><button class="btn" id="llmTest">测试连接</button>
+       <span class="muted" id="llmOut" style="font-size:12px;margin-left:8px"></span></div>`)}
+    ${card('Agent',row('启用',cn.agent.enabled?'开':'关')+row('当前',esc(cn.agent.selected))+
+      row('并发',esc(cn.agent.max_concurrent??'—'))+
+      (agRows?`<div class="hint2" style="margin-top:6px">适配器</div>${agRows}`:''))}
+  </div>
+  ${card('V4 人格记忆（引擎 / 精简 / 完整）',
+    row('引擎', `<select id="v4Engine"><option value="legacy" ${String(v4.engine)==='legacy'?'selected':''}>兼容引擎（legacy）</option>
+      <option value="v3" ${String(v4.engine)==='v3'?'selected':''}>v3（现有，稳定）</option>
+      <option value="v4" ${String(v4.engine)==='v4'?'selected':''}>v4（原文完整记忆）</option>
+    </select>`,'v4Engine')+
+    budget('chat_memory_chars','v4ChatCap','字/次，两种记忆模式均受此上限')+
+    row('默认记忆', `<select id="v4Mode">
+      <option value="compact" ${String(v4.memory_mode)!=='full'?'selected':''}>精简（摘要/重要记忆，省 token）</option>
+      <option value="full" ${String(v4.memory_mode)==='full'?'selected':''}>完整（角色历史原文 + 会话原文）</option>
+    </select>`,'v4Mode')+
+    budget('persona_history_max_chars','v4Persona','字，超限报错，不压缩')+
+    budget('chat_full_max_chars','v4Hist','字，超限分层汇总')+
+    budget('chat_compact_max_chars','v4Compact','字，只保留重点和摘要')+
+    budget('full_max_messages','v4FullMessages','条，完整记忆单次读取上限')+
+    Object.keys(v4.budget_fields||{}).filter(k=>!['chat_memory_chars','persona_history_max_chars','chat_full_max_chars','chat_compact_max_chars','full_max_messages'].includes(k))
+      .map(k=>budget(k,'v4Budget_'+k.replace(/_/g,'-'),v4.budget_fields[k].label)).join('')+
+    row('群聊记忆', `<select id="v4Group">
+      <option value="compact" ${String(v4.group_memory_mode)!=='full'?'selected':''}>精简</option>
+      <option value="full" ${String(v4.group_memory_mode)==='full'?'selected':''}>完整</option></select>`,'v4Group')+
+    row('商家记忆', `<select id="v4Biz">
+      <option value="compact" ${String(v4.business_memory_mode)!=='full'?'selected':''}>精简</option>
+      <option value="full" ${String(v4.business_memory_mode)==='full'?'selected':''}>完整</option></select>`,'v4Biz')+
+    row('角色模式保真裁判', `<input type="checkbox" id="v4Judge" ${v4.judge_enabled!==false?'checked':''}>
+      <label for="v4JudgeMode">裁判处理方式</label> <select id="v4JudgeMode"><option value="audit" ${v4.judge_mode!=='rewrite'?'selected':''}>只审计</option>
+      <option value="rewrite" ${v4.judge_mode==='rewrite'?'selected':''}>重大违规改写一次</option></select>`,'v4Judge')+
+    row('群人设历史', `<select id="v4GroupPersona"><option value="public" ${v4.group_persona_mode!=='full'?'selected':''}>公开层（默认）</option>
+      <option value="full" ${v4.group_persona_mode==='full'?'selected':''}>完整（可能泄漏私密）</option></select>`,'v4GroupPersona')+
+    row('商家人设历史', `<select id="v4BizPersona"><option value="public" ${v4.business_persona_mode!=='full'?'selected':''}>公开层（默认）</option>
+      <option value="full" ${v4.business_persona_mode==='full'?'selected':''}>完整（可能泄漏私密）</option></select>`,'v4BizPersona')+
+    row('影子对比', `<input type="checkbox" id="v4Shadow" ${v4.shadow_enabled?'checked':''}>
+      <label for="v4ShadowChats">影子会话</label> <input id="v4ShadowChats" placeholder="留空=全部" value="${esc(v4.shadow_chats||'')}" style="width:160px">
+      <label for="v4ShadowTurns">每会话轮数</label> <input id="v4ShadowTurns" type="number" value="${esc(v4.shadow_max_turns??20)}" style="width:80px">
+      <button class="btn" id="v4ShadowView">看记录（${v4.shadow_count||0}）</button>`,'v4Shadow')+
+    `<div class="hint2">API 上限：context ${v4.context_window_tokens||1048576} tokens / max output ${v4.max_output_tokens||393216}；按 1 字≈1 token 保守估算输入上限 ${v4.input_limit_chars||1036288} 字。超限自动分层压缩，保留时间线/设定/事件/承诺。</div>
+     <pre id="v4ShadowOut" class="hide" style="max-height:220px;overflow:auto"></pre>
+     <div class="hint2">影子对比：v4 正常发送，后台另用 v3 装配再生成一份，<b>只落盘不发送</b>（不影响用户、不阻塞回复）。每条记录含双方文本与耗时，用于判断切 v4 后语气是否退化。</div>
+     <div class="hint2">角色历史源：${(v4.docs||[]).map(d=>esc(d.file)+' '+d.chars+' 字').join(' · ')||'未找到'}（共 ${v4.docs_total||0} 字）。群聊/商家强制精简，避免把角色私密历史带进群或客户会话；联系人表可单独覆盖。</div>
+     ${v4.budget_fields?'':'<p class="field-error">未能读取预算有效范围，请重新打开设置后再保存。</p>'}
+     <div class="bar" style="margin-top:8px"><button class="btn" id="v4Save" ${v4.budget_fields?'':'disabled'}>保存 V4 设置</button>
+       <span class="muted" id="v4Msg" role="status"></span></div>`)}
+  ${card('人格绑定与逐日摘要状态',
+    (()=>{const b=v4.bindings||{},d=v4.daily_memory||{};
+      const inv=(b.invalid||[]).map(x=>`<li>${esc(x.chat_id)} → ${esc(x.bound)}：${esc(x.reason||'不可用')}（当前 ${esc(x.effective||'无')}）</li>`).join('');
+      const rows=Object.entries(d.chats||{}).slice(0,8).map(([cid,x])=>
+        `<div class="row"><span>${esc(cid)}</span><span>${esc(x.label||x.status||'—')} · 水位 ${esc(x.watermark?.day||'—')} · ${esc(x.days||0)} 天${
+          x.last_view?.tokens!=null?` · ${esc(x.last_view.tokens)}/${esc(x.last_view.token_budget)} token`:''}</span></div>`).join('');
+      return `<div class="hint2">默认绑定：${esc(b.default||'—')} · 状态：${b.ok?'有效':'需处理'}</div>`+
+        (inv?`<ul class="field-error">${inv}</ul>`:'<div class="hint2">没有非法显式绑定。</div>')+
+        `<div class="hint2">逐日摘要：${esc(d.label||d.status||'未启用')} · 已授权共享来源 ${esc(d.shared?.authorized_sources??0)}</div>${rows}`;})())}
+  ${card('V4 角色核心 / 场景',
+    `<div class="hint2">核心：${esc(v4core.core?.profile||'—')} · v${esc(v4core.core?.version||'—')} · ${esc((v4core.core?.hash||'').slice(0,12))}… · 角色账本 ${esc(v4core.counts?.character_events||0)} 条</div>
+     <div class="hint2">场景只影响提示词，不改变人格历史；一对一单人格。</div>
+     <div class="bar"><label for="v4CoreVer">角色核心版本</label><select id="v4CoreVer">${(v4core.versions||[]).map(x=>`<option value="${x.version}" ${x.version===v4core.core?.version?'selected':''}>v${x.version} · ${esc((x.hash||'').slice(0,10))}…</option>`).join('')||'<option value="">无版本</option>'}</select>
+       <button class="btn" id="v4CoreActivate">激活该版本</button>
+       <button class="btn" id="v4CoreDiff">对比当前版本</button><span class="muted" id="v4CoreMsg"></span></div>
+     <pre id="v4CoreDiffOut" class="hide" style="max-height:220px;overflow:auto"></pre>
+     <div class="bar" style="margin-top:8px"><label for="v4SceneChat">场景会话</label><select id="v4SceneChat">
+       ${[...(S.contacts||[]).map(c=>({id:c.wxid,name:c.name})),...(S.groups||[]).map(g=>({id:g.chatroom||g.wxid,name:g.name||g.chatroom}))]
+         .map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}
+     </select><button class="btn" id="v4SceneLoad">读取</button>
+       <button class="btn" id="v4LedgerSync">同步对话账本</button><span class="muted" id="v4LedgerMsg"></span></div>
+     <pre id="v4LedgerPre" class="hide" style="max-height:180px;overflow:auto"></pre>
+     <div class="hint2" style="margin-top:10px">场景模板（可复用设定；套用后节拍/轮次归零）</div>
+     <div class="bar"><label for="v4TplSel">场景模板</label><select id="v4TplSel"><option value="">（无模板）</option></select>
+       <label for="v4TplName">新模板名</label><input id="v4TplName" style="width:150px">
+       <button class="btn" id="v4TplSaveNew">存为新模板</button>
+       <button class="btn" id="v4TplApply">套用到当前会话</button>
+       <button class="btn danger" id="v4TplDel">删除模板</button>
+       <span class="muted" id="v4TplMsg"></span></div>
+     <label for="v4SceneText">场景内容（JSON）</label>
+     <textarea id="v4SceneText" rows="5" placeholder='{"location":"","time":"","participants":[],"situation":"","goal":"","tension":"","allowed":[],"forbidden":[]}'></textarea>
+     <label for="v4WorldText">世界设定（时代、地点、阵营、规则、词典）</label>
+     <textarea id="v4WorldText" rows="4" placeholder='{"era":"","places":[],"factions":[],"rules":[],"lexicon":[]}'>${esc(JSON.stringify(v4core.world||{},null,1))}</textarea>
+     <div class="bar" style="margin-top:8px"><button class="btn" id="v4WorldSave">保存 World</button><span class="muted" id="v4WorldMsg"></span></div>
+     <div class="bar" style="margin-top:8px"><button class="btn" id="v4SceneSave">保存场景</button>
+       <button class="btn" id="v4Compile">编译 V4 character.json</button>
+       <button class="btn" id="v4Export">导出 V4 备份</button>
+       <button class="btn danger" id="v4Import">导入 V4 备份</button>
+       <button class="btn" id="v4Boot">一键初始化 V4 数据</button>
+       <button class="btn" id="v4CanonDraft">抽取 canon 草稿</button>
+       <button class="btn" id="v4CanonApply">确认写入账本</button>
+       <span class="muted" id="v4SceneMsg"></span></div>
+     <pre id="v4ImportOut" class="hide" style="max-height:200px;overflow:auto"></pre>`)}
+  <div class="card" style="margin-top:12px" id="sec-contacts"><h3>联系人</h3>
+    ${table(['微信标识','备注名','模式','关系','人格','记忆','引擎','操作'],contactRows,'暂无联系人',true)}
+    <div class="bar" style="margin-top:8px"><button class="btn" id="ctAdd">添加一行</button>
+      <button class="btn" id="ctSave">保存联系人</button><span class="err" id="ctErr"></span></div>
+  </div>
+  <div style="margin-top:12px" class="grid settings-grid wide" id="sec-config">${groups}</div>
+  <div class="card" style="margin-top:12px" id="sec-modes"><h3>三种模式（按会话单独设置）</h3>
+    <div class="hint2" style="margin-bottom:8px">
+      聊天 = 当好友；角色扮演 = 按选定故事分期与人格实例演；商家 = 按店员身份接客。
+      模式按会话**即时生效**，不需要重启；角色分期/实例改动下一轮生效。
+      聊天窗口里不做模式切换——那是这里的职责。
+    </div>
+    ${table(['会话','模式',periodsLabel,alterLabel],modeRows,'暂无可配置的会话',true)}
+    <div class="bar" style="margin-top:8px">
+      <button class="btn" id="mtSave" ${modeRows.length?'':'disabled'}>保存模式</button>
+      <span class="muted" id="mtMsg" role="status"></span>
+    </div>
+    ${MODE_DATA.business_ready===false?`<div class="hint" style="color:var(--warn)">${esc(MODE_DATA.business_hint||'商家身份未配置，切商家模式会失败')}</div>`:''}
+  </div>
+  <div class="card" style="margin-top:12px" id="sec-phrase"><h3>任务执行词</h3>
+    ${row('状态',st.confirm_phrase_set?'已设置':'未设置（任务无法执行）')}
+    <div class="muted" style="font-size:12px;margin:6px 0 10px">只保存加盐摘要，不回显；修改后所有待确认任务作废。</div>
+    <label for="p1">新执行词（8–40 字符）</label><input id="p1" type="password" style="width:100%;margin-bottom:8px">
+    <label for="p2">再次输入新执行词</label><input id="p2" type="password" style="width:100%;margin-bottom:10px">
+    <button class="btn" id="setPhrase">设置 / 修改</button><div class="err" id="pErr"></div>
+  </div>
+  <div class="card" style="margin-top:12px" id="sec-maint"><h3>维护</h3>
+    <div class="maint-group"><span class="maint-label">日常</span><div class="maint-btns">
+      <button class="btn" data-act="compile">编译人格</button>
+      <button class="btn" data-act="backup">备份数据库</button>
+      <button class="btn" data-act="export">导出聊天归档</button>
+      <button class="btn" data-act="backups">备份 / 版本</button>
+      <button class="btn" data-act="logs">查看日志</button>
+      <button class="btn" data-act="chist">配置历史</button>
+    
+      <button class="btn" data-act="svc-start">启动助手</button>
+    </div></div>
+    <div class="maint-group"><span class="maint-label">诊断</span><div class="maint-btns">
+      <button class="btn" data-act="healthcheck">运行体检</button>
+      <button class="btn" data-act="doctor">一键体检</button>
+      <button class="btn" data-act="diag">下载诊断包</button>
+      <button class="btn" data-act="setup">首次配置检查</button>
+      <button class="btn" data-act="privacy">确认隐私与试用说明</button>
+      <button class="btn" data-act="sys">资源看板</button>
+      <button class="btn" data-act="dbcheck">数据库检查</button>
+      <button class="btn" data-act="cap">容量报告</button>
+      <button class="btn" data-act="retplan">清理预览</button>
+    </div></div>
+    <div class="maint-group"><span class="maint-label">内容 / 更新</span><div class="maint-btns">
+      <button class="btn" data-act="pexp">导出人格包</button>
+      <button class="btn" data-act="ind">行业模板</button>
+      <button class="btn" data-act="dexp">导出数据</button>
+      <button class="btn" data-act="upcheck">检查升级包</button>
+      <button class="btn" data-act="uponline">在线检查更新</button>
+    </div></div>
+    <div class="maint-group"><span class="maint-label">测试消息</span><div class="maint-btns">
+      <label for="tsText">测试消息内容</label><input id="tsText" style="flex:1;min-width:160px">
+      <label for="tsTo">测试消息接收方</label><input id="tsTo" list="tsTargets" value="" placeholder="留空=唯一授权主会话；或填已授权联系人/群名"
+        style="width:190px">
+      <datalist id="tsTargets">
+        <option value="文件传输助手"></option>
+        ${(cts||[]).filter(c=>c.name).map(c=>`<option value="${esc(c.name)}"></option>`).join('')}
+        ${(S.groups||[]).map(g=>`<option value="${esc(g.name||g.chatroom||'')}"></option>`).join('')}
+      </datalist>
+      <button class="btn" data-act="tsend">发测试消息</button>
+      <span class="muted" id="tsOut" style="font-size:12px"></span>
+    </div></div>
+    <div class="maint-group danger-zone"><span class="maint-label">危险</span><div class="maint-btns">
+      <button class="btn danger" data-act="svc-stop">停止助手</button>
+      <button class="btn danger" data-act="restart">重启助手</button>
+      <button class="btn danger" data-act="upgrade">执行升级</button>
+      <button class="btn danger" data-act="restore">恢复备份</button>
+    </div></div>
+    <div class="row" style="margin-top:10px;border-top:1px solid #eee;padding-top:10px">
+      <label for="rbVer" class="muted">回滚到历史版本</label>
+      <select id="rbVer"><option value="">选择版本…</option></select>
+      <button class="btn danger" id="rbGo">执行回滚</button>
+      <span class="muted" id="rbMsg"></span>
+    </div>
+    <div class="hint">回滚会停服、替换代码、再启动；需要输入 ROLLBACK 确认。</div>
+    <pre id="actOut" class="hide"></pre>
+  </div>
+  <div class="card" style="margin-top:12px" id="sec-groups"><h3>群白名单</h3>
+    <div class="hint2" style="margin-bottom:8px">只有启用群聊并加入白名单的群才会接入；群内不能派任务。普通聊天群走陪伴，商家客户群使用商家知识，必要时通知负责人。默认仅 @ 助手才触发；回复策略可按群配置。保存后重启生效。</div>
+    <div id="grpRows"></div>
+    <div class="bar" style="margin-top:8px">
+      <button class="btn" id="grpAdd" disabled>添加群</button>
+      <button class="btn" id="grpSave" disabled>保存群白名单</button><span class="muted" id="grpMsg" role="status">正在读取群白名单…</span></div>
+  </div>`;
+}
+
+/* ---------------- 成本 / 用量 ---------------- */
+async function vCost(){
+  /* ★ v6.4.1：补齐"成本/用量"视图。此前只能在微信里发 `projecta debug` → `cost`
+     才看得到，控制台 60+ 接口里没有入口——属于 v4 升级时遗漏的原有能力。 */
+  const d = await api('/api/cost?days=30');
+  const kRows = (d.kinds||[]).map(k=>`<tr>
+    <td>${esc(k.name)}</td>
+    <td style="text-align:right">${k.calls}</td>
+    <td style="text-align:right">${k.prompt.toLocaleString()}</td>
+    <td style="text-align:right">${k.cached.toLocaleString()}</td>
+    <td style="text-align:right">${(k.hit_rate*100).toFixed(1)}%</td>
+    <td style="text-align:right">${k.completion.toLocaleString()}</td>
+    <td style="text-align:right">${esc(k.cost_text)}</td>
+    <td style="text-align:right">${k.avg_cost?('¥'+(k.avg_cost*1000).toFixed(2)+'/千次'):'—'}</td></tr>`);
+  return `<div class="grid" style="margin-bottom:12px">
+    ${card('今日', `<div class="big">${esc(d.today_text)}</div><div class="muted">按峰谷价估算</div>`)}
+    ${card(`近 ${d.days} 天`, `<div class="big">${esc(d.total_text)}</div><div class="muted">共 ${d.rows.toLocaleString()} 条调用记录</div>`)}
+    ${card('缓存命中', `<div class="big">${d.kinds&&d.kinds.length?((d.kinds.reduce((a,b)=>a+b.cached,0)/Math.max(1,d.kinds.reduce((a,b)=>a+b.prompt,0)))*100).toFixed(1)+'%':'—'}</div><div class="muted">命中越高越省</div>`)}
+  </div>
+  <div class="card"><h3>分类型用量（近 ${d.days} 天）</h3>
+    <div class="usage-table-scroll" role="region" aria-label="分类型用量表，可横向滚动" tabindex="0">
+      <div class="usage-scroll-hint">左右滑动查看完整字段</div>
+      ${table(['类型','调用次数','输入 tokens','缓存命中','命中率','输出 tokens','费用','均价'],
+            kRows, '还没有用量记录')}
+    </div>
+    <div class="hint2" style="margin-top:8px">
+      单价：缓存命中 0.02/0.04、未命中 1/2、输出 4/8 元每百万 tokens（空闲/高峰）。
+      估算来自实际接口返回的 usage，不含未记录的早期调用。
+    </div>
+  </div>`;
+}
+
+/* ---------------- 渲染 ---------------- */
+let renderId=0;
+function bindOutboxReview(panel) {
+  const refresh = panel.querySelector('#outboxReviewRefresh');
+  const title = panel.querySelector('#outboxReviewTitle');
+  const status = panel.querySelector('#outboxReviewStatus');
+  const error = panel.querySelector('#outboxReviewError');
+  const list = panel.querySelector('#outboxReviewList');
+  const confirmReview = panel.querySelector('#outboxReviewConfirm');
+  const selectedText = panel.querySelector('#outboxReviewSelected');
+  const limit = 40;
+  const stateNames = {delivery_unverified:'送达待查', unknown:'送达待查', 'draft-left':'已留草稿待核对', blocked:'提交前已停止（未提交）', stale:'原回复已过期', out_of_order:'顺序待查', 'held-after-predecessor':'前序消息待核对'};
+  let selection = null;
+  let busy = false;
+
+  async function readList(reviewedId) {
+    const result = await api('/api/outbox_review?limit='+limit);
+    if(!Array.isArray(result.items)) throw Error('待核对列表格式错误');
+    if(result.items.some(item=>item.msg_id===reviewedId)) throw Error('写后回读仍包含该记录');
+    list.innerHTML = `<div class="scroll">${table(['会话','消息预览','状态','时间','操作'],
+      result.items.map(item=>{
+        const contact = [...(S.contacts||[]), ...(S.groups||[])].find(row=>(row.chatroom||row.wxid)===item.chat_id);
+        const target = contact?.name || item.chat_id;
+        return stackRow([
+          ['会话',esc(target)],
+          ['消息预览',`<span class="msg">${esc(item.content)}</span>`,true],
+          ['状态',esc((stateNames[item.state]||item.state||'待查') + (item.reason?('：'+item.reason):''))],
+          ['时间',esc(tsf(item.created_at))],
+          ['操作',`<button class="btn" type="button" data-review-id="${esc(item.msg_id)}" data-review-target="${esc(target)}" aria-label="核对完成，${esc(target)}，${esc(item.msg_id)}">核对完成</button>`],
+        ]);
+      }), '暂无待核对消息', true)}</div>`;
+    status.textContent = reviewedId ? '已移出待核对列表' :
+      (result.items.length===limit ? '按时间显示最近 '+limit+' 条' : '');
+  }
+
+  async function update(item) {
+    if(busy) return;
+    busy = true;
+    const restoreFocus = Boolean(item) || document.activeElement===refresh;
+    refresh.disabled = true;
+    list.inert = true;
+    error.textContent = '';
+    status.textContent = item ? '正在提交并确认结果…' : '正在加载待核对消息…';
+    try {
+      if(item) {
+        const response = await post('/api/outbox_review/dismiss', {msg_id:item.id});
+        if(response.msg_id!==item.id) throw Error('服务返回的消息编号不一致');
+      }
+      await readList(item?.id);
+      list.inert = false;
+    } catch(e) {
+      status.textContent = '';
+      error.textContent = item ? '无法确认处置结果，请刷新列表。'+e.message : '待核对列表加载失败。'+e.message;
+    } finally {
+      busy = false;
+      refresh.disabled = false;
+      if(restoreFocus && panel.isConnected && (document.activeElement===document.body || panel.contains(document.activeElement))) {
+        (item && !error.textContent ? title : refresh).focus();
+      }
+    }
+  }
+
+  refresh.onclick = () => update();
+  list.onclick = event => {
+    const button = event.target.closest('button[data-review-id]');
+    if(!button || busy) return;
+    selection = {id:button.dataset.reviewId, button};
+    selectedText.textContent = button.dataset.reviewTarget + ' · ' + selection.id;
+    confirmReview.returnValue = '';
+    confirmReview.showModal();
+  };
+  confirmReview.addEventListener('close', ()=>{
+    const item = selection;
+    selection = null;
+    if(!item) return;
+    if(confirmReview.returnValue==='dismiss') update(item);
+    else item.button.focus();
+  });
+  update();
+}
+
+async function render(){
+  const id=++renderId, currentTab=tab, view=$('#view');
+  nav(); view.innerHTML='<div class="empty" role="status">加载中…</div>';
+  try{
+    await loadStatus();
+    if(id!==renderId) return;
+    const html=await {overview:vOverview,chat:vChat,group:vGroup,import:vImport,biz:vBiz,persona:vPersona,cost:vCost,settings:vSettings,extra:vExtra}[currentTab]();
+    if(id!==renderId) return;
+    view.innerHTML=html;
+    mountWorkspace(view);
+    if(currentTab==='extra') bindExtras(view);
+  }catch(e){
+    if(id===renderId) view.innerHTML=`<div class="card"><div class="err" role="alert">${esc(e.message)}</div></div>`;
+    return;
+  }
+
+  if(tab==='import'){
+    const is=$('#impSel'); if(is) is.onchange=()=>{impChat=is.value;render();};
+    const ir=$('#impRange'); if(ir) ir.onchange=()=>{
+      const c=$('#impCustom'); if(c){ c.classList.toggle('hide', ir.value!=='custom'); }
+    };
+    const fromTs=()=>{
+      const v=$('#impRange').value;
+      if(v==='custom'){ const t=$('#impCustom').value; if(!t) throw Error('请选择起始日期时间'); return Math.floor(new Date(t).getTime()/1000); }
+      return v==='0'?0:Math.floor(Date.now()/1000)-Number(v)*86400;
+    };
+    const out=$('#impOut');
+    const ip=$('#impPreview'); if(ip) ip.onclick=async()=>{
+      try{ const r=await api('/api/memory_import/preview?chat_id='+encodeURIComponent(impChat)+'&from_ts='+fromTs());
+        out.classList.remove('hide'); out.textContent=JSON.stringify(r,null,2);
+      }catch(e){ toast(e.message,'err'); }
+    };
+    const ig=$('#impStart'); if(ig) ig.onclick=async()=>{
+      if(!confirm('会读取该会话的本机历史并调用模型重建记忆，可能几分钟；继续？')) return;
+      ig.disabled=true; ig.textContent='导入中…';
+      try{
+        const r=await post('/api/memory_import',{chat_id:impChat,from_ts:fromTs()});
+        out.classList.remove('hide'); out.textContent=JSON.stringify(r,null,2);
+        // ★ F-026：查询失败/超时都要恢复按钮并给出恢复提示，不能只清轮询留禁用态。
+        const deadline=Date.now()+10*60*1000;
+        const t=setInterval(async()=>{
+          if(Date.now()>deadline){ clearInterval(t); ig.disabled=false; ig.textContent='导入并重建'; toast('导入状态查询超时，请点按钮重试或刷新页面查看结果','err'); return; }
+          try{ const j=await api('/api/memory_import/status?chat_id='+encodeURIComponent(impChat));
+            if(j.state==='done'||j.state==='error'){ clearInterval(t); ig.disabled=false; ig.textContent='导入并重建'; toast(j.state==='done'?'导入完成':'导入失败：'+(j.error||''), j.state==='done'?'ok':'err'); render(); }
+          }catch(e){ clearInterval(t); ig.disabled=false; ig.textContent='导入并重建'; toast('状态查询失败：'+e.message+'；可刷新页面查看结果','err'); }
+        }, 3000);
+      }catch(e){ toast(e.message,'err'); ig.disabled=false; ig.textContent='导入并重建'; }
+    };
+  }
+  document.querySelectorAll('[data-configure-group]').forEach(b=>b.onclick=async()=>{
+    switchPage('rooms'); await render();
+    const add=$('#grpAdd'); add?.scrollIntoView({block:'center'}); add?.focus();
+  });
+  if(tab==='group'){
+    const gs=$('#gmSel'); if(gs) gs.onchange=()=>{groupChat=gs.value;render();};
+    const gu=$('#gmUpd'); if(gu) gu.onclick=async()=>{
+      gu.disabled=true; gu.textContent='更新中…';
+      try{ const r=await post('/api/group_memory/update',{chat_id:groupChat});
+        if(r&&r.ok) toast(`已更新 ${r.new||0} 条 · ${r.day||''}`,'ok');
+        else toast('更新失败：'+((r&&r.reason)||'未知原因'),'err');
+      }catch(e){ toast(e.message,'err'); }
+      render();
+    };
+    const gr=$('#gmRebuild'); if(gr) gr.onclick=async()=>{
+      if(!confirm('重建最近一年会按天调用模型，可能几分钟；继续？')) return;
+      try{ await post('/api/group_memory/rebuild',{chat_id:groupChat,days:365});
+        toast('已开始，后台按天重建','ok');
+        if($('#gmState')) $('#gmState').textContent='后台重建中…';
+        setTimeout(render,5000);
+      }catch(e){ toast(e.message,'err'); }
+    };
+    const ga=$('#gmRAdd'); if(ga) ga.onclick=async()=>{
+      const t=$('#gmRText').value.trim(), w=$('#gmRWhen').value;
+      if(!t||!w){ toast('提醒内容和时间都要填'); return; }
+      try{ await post('/api/reminders',{text:t,due_ts:Math.floor(new Date(w).getTime()/1000),chat_id:groupChat}); render(); }
+      catch(e){ toast(e.message,'err'); }
+    };
+    document.querySelectorAll('[data-gmrcancel]').forEach(b=>b.onclick=async()=>{
+      if(!confirm('取消这条群提醒？')) return;
+      try{ await post('/api/reminders/cancel',{id:Number(b.dataset.gmrcancel)}); render(); }catch(e){ toast(e.message,'err'); }
+    });
+    const gda=$('#gmDAdd'); if(gda) gda.onclick=async()=>{
+      const hm=$('#gmDTime').value, t=$('#gmDText').value.trim();
+      if(!hm||!t){ toast('时间和内容都要填'); return; }
+      try{ await post('/api/group_reminders',{chat_id:groupChat,time_hm:hm,text:t}); render(); }
+      catch(e){ toast(e.message,'err'); }
+    };
+    document.querySelectorAll('[data-gmdel]').forEach(b=>b.onclick=async()=>{
+      if(!confirm('删除这条每日提醒？')) return;
+      try{ await post('/api/group_reminders/delete',{id:Number(b.dataset.gmdel)}); render(); }catch(e){ toast(e.message,'err'); }
+    });
+  }
+  if(tab==='biz'){
+    /* ---- v4.8.0 商家模式完整配置 ---- */
+    const bcs=$('#bizCfgSave'); if(bcs) bcs.onclick=async()=>{
+      const msg=$('#bizCfgMsg'); msg.textContent='保存中…';
+      const fs=(BIZ_CFG?.fields||[]).filter(f=>f.group==='business');
+      let ok=0; const fail=[];
+      for(const f of fs){
+        const el=document.querySelector(`[data-bizpath="${f.path}"]`); if(!el) continue;
+        let val = f.type==='bool' ? el.checked : el.value;
+        const old = f.type==='json' ? JSON.stringify(f.value||{}) : String(f.value??'');
+        const now = f.type==='json' ? String(val).trim() : String(val);
+        if(f.type!=='json' && now===old) continue;
+        if(f.type==='json'){
+          try{ val=JSON.parse(String(val||'{}')); }catch(e){ fail.push(`${f.label}：JSON 不合法`); continue; }
+        }
+        try{ await post('/api/config',{path:f.path,value:val}); ok++; }
+        catch(e){ fail.push(`${f.label}：${e.message}`); }
+      }
+      msg.textContent = fail.length ? `已保存 ${ok} 项；失败 ${fail.length} 项` : (ok?`已保存 ${ok} 项`:'没有改动');
+      if(fail.length) toast(fail.slice(0,3).join(' / '),'err');
+      else { toast(`商家配置已保存 ${ok} 项`); if(ok) showRestartBanner(); render(); }
+    };
+    const curRows=(kind)=>{
+        const rows=structuredClone(BIZ_RULES?.[kind]||[]);
+        document.querySelectorAll('[data-rule="'+kind+'"]').forEach(el=>{
+          const i=Number(el.dataset.i), key=el.dataset.k;
+          if(rows[i]) rows[i][key]=key==='required'?el.checked:key==='offset_hours'?Number(el.value||0):el.value;
+        });return rows;};
+    /* v4.8.0：增/删行只重绘本卡片表格，不调用整页 render()——
+       整页 render 会重新 GET /api/business/rules，把未保存的草稿行冲掉。 */
+    const redrawRules=(kind)=>{
+      const host=document.querySelector(`#bizRuleHost_${kind}`);
+      if(!host) return;
+      host.innerHTML=bizRuleRows(BIZ_RULES[kind]||[],kind);
+      host.querySelectorAll(`[data-ruleadd="${kind}"]`).forEach(b=>b.onclick=()=>{
+        const rows=curRows(kind);
+        rows.push(kind==='intake'?{key:'',label:'',question:'',required:true}:
+                                 {name:'',base_field:'',offset_hours:0,template:''});
+        BIZ_RULES[kind]=rows; redrawRules(kind);
+      });
+      host.querySelectorAll(`[data-ruledel="${kind}"]`).forEach(b=>b.onclick=()=>{
+        const rows=curRows(kind); rows.splice(Number(b.dataset.i),1);
+        BIZ_RULES[kind]=rows; redrawRules(kind);
+      });
+      const sv=host.querySelector(`[data-rulesave="${kind}"]`);
+      if(sv) sv.onclick=saveRules;
+    };
+    const saveRules=async(ev)=>{
+      const k=ev.currentTarget.dataset.rulesave, rows=curRows(k);
+      document.querySelectorAll(`[data-rule="${k}"]`).forEach(el=>{
+        const i=Number(el.dataset.i); if(!rows[i]) return;
+        const key=el.dataset.k;
+        rows[i][key] = key==='required' ? el.checked
+                     : key==='offset_hours' ? Number(el.value||0) : el.value;
+      });
+      try{
+        const r=await post('/api/business/rules',{kind:k,rows});
+        BIZ_RULES[k]=rows; toast(`已保存 ${r.count} 条`); showRestartBanner();
+        const m=$('#ruleMsg_'+k); if(m) m.textContent=`已保存 ${r.count} 条`;
+      }catch(e){ const m=$('#ruleMsg_'+k); if(m) m.textContent=e.message; toast(e.message,'err'); }
+    };
+    for(const k of ['intake','followups']) redrawRules(k);
+    const add=$('#kbAdd'); if(add) add.onclick=async()=>{
+      try{ await post('/api/kb',{scope:$('#kbScope').value,title:$('#kbTitle').value,content:$('#kbContent').value});
+        render(); }catch(e){ toast(e.message,'err'); }
+    };
+    document.querySelectorAll('[data-kbedit]').forEach(b=>b.onclick=async()=>{
+      let row=null; try{ row=(await api('/api/kb')).find(x=>String(x.id)===b.dataset.kbedit); }catch(e){}
+      if(!row) return;
+      /* v4.7.0：与「新增」统一用 textarea 弹层，长正文可多行编辑；
+         旧版两个 prompt() 单行，无法编辑 FAQ 正文，且与新增控件不一致。 */
+      if(!b.isConnected||$('#kbDialog')) return;
+      const box=document.createElement('dialog');
+      box.id='kbDialog'; box.setAttribute('aria-labelledby','kbEditHeading');
+      box.innerHTML=`<form>
+        <h3 id="kbEditHeading">编辑知识</h3>
+        <label for="kbEditTitle">标题</label><input id="kbEditTitle" autofocus required>
+        <label for="kbEditBody">内容</label><textarea id="kbEditBody" required></textarea>
+        <div class="bar"><button class="btn" id="kbEditOk" type="submit">保存</button><button class="btn" id="kbEditCancel" type="button">取消</button></div>
+        <div class="field-error" role="alert"></div>
+      </form>`;
+      document.body.appendChild(box);
+      const title=box.querySelector('#kbEditTitle'), body=box.querySelector('#kbEditBody'), ok=box.querySelector('#kbEditOk');
+      title.value=row.title||''; body.value=row.content||'';
+      const close=()=>{box.close();box.remove();b.focus();};
+      box.addEventListener('cancel',ev=>{ev.preventDefault();if(!ok.disabled) close();});
+      const cancel=box.querySelector('#kbEditCancel'); cancel.onclick=close;
+      box.querySelector('form').onsubmit=async ev=>{
+        ev.preventDefault();
+        if(ok.disabled) return;
+        const error=box.querySelector('.field-error'); error.textContent='';
+        ok.disabled=cancel.disabled=true; ok.textContent='保存中…';
+        try{
+          await post('/api/kb/update',{id:row.id,title:title.value,content:body.value});
+          close(); await render();
+          Array.from(document.querySelectorAll('[data-kbedit]')).find(el=>el.dataset.kbedit===b.dataset.kbedit)?.focus();
+        }catch(e){ error.textContent=e.message; }
+        finally{ ok.disabled=cancel.disabled=false; ok.textContent='保存'; }
+      };
+      box.showModal();
+      title.focus();
+    });
+    document.querySelectorAll('[data-kbdel]').forEach(b=>b.onclick=async()=>{
+      if(!confirm('删除这条知识？')) return;
+      try{ await post('/api/kb/delete',{id:Number(b.dataset.kbdel)}); render(); }catch(e){ toast(e.message,'err'); }
+    });
+    const load=$('#bindLoad'); if(load) load.onclick=async()=>{
+      try{ const d=await api('/api/binding?chat_id='+encodeURIComponent($('#bindSel').value));
+        $('#bindJson').value=JSON.stringify({scope:d.scope||'',guest_name:d.guest_name||'',
+          fields:JSON.parse(d.fields||'{}'),note:d.note||''},null,2);
+      }catch(e){ toast(e.message,'err'); }
+    };
+    document.querySelectorAll('[data-resume]').forEach(b=>b.onclick=async()=>{
+      if(!confirm('恢复该会话的自动回复？')) return;
+      try{ await post('/api/handoff/resume',{chat_id:b.dataset.resume}); toast('已恢复'); render(); }
+      catch(e){ toast(e.message,'err'); }
+    });
+    const ex=$('#dataExport'); if(ex) ex.onclick=async()=>{
+      const _dcid=$('#dataSel')?$('#dataSel').value:'';
+      if(!_dcid){ toast('请先选择会话','err'); return; }
+      try{
+        const d=await api('/api/export?chat_id='+encodeURIComponent(_dcid));
+        const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});
+        const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+        a.download='ProjectA_export_'+Date.now()+'.json'; a.click();
+      }catch(e){ toast(e.message,'err'); }
+    };
+    const del=$('#dataDelete'); if(del) del.onclick=async()=>{
+      const _dcid=$('#dataSel')?$('#dataSel').value:'';
+      if(!_dcid){ toast('请先选择会话','err'); return; }
+      if(!confirm('确定删除该会话的全部消息、绑定与长期记忆？不可恢复。')) return;
+      const typed=prompt('输入 DELETE 确认删除');
+      if(typed!=='DELETE'){ toast('未删除'); return; }
+      try{ await post('/api/delete',{chat_id:_dcid,confirm:'DELETE'}); toast('已删除'); render(); }
+      catch(e){ toast(e.message,'err'); }
+    };
+    const save=$('#bindSave'); if(save) save.onclick=async()=>{
+      try{ const d=JSON.parse($('#bindJson').value||'{}');
+        await post('/api/binding',{...d,chat_id:$('#bindSel').value}); toast('已保存'); }
+      catch(e){ toast('JSON 不对：'+e.message); }
+    };
+  }
+  if(tab==='chat'){
+    document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{sub=b.dataset.s;render();});
+    document.querySelectorAll('[data-tf]').forEach(b=>b.onclick=()=>{TASK_FILTER=b.dataset.tf;render();});
+    const ms=$('#msgSel'); if(ms) ms.onchange=()=>{msgChat=ms.value;msgLimit=80;render();};
+    const sc=$('#msgScroll'); if(sc) sc.scrollTop=sc.scrollHeight;   /* 打开就停在最新一条 */
+    const more=$('#msgMore'); if(more) more.onclick=()=>{msgLimit=Math.min(msgLimit+120,600);render();};
+    const rf=$('#msgRefresh'); if(rf) rf.onclick=()=>render();
+    /* ★ v4.0.4：skipped 不再被当成"没反应"——显式告诉用户为什么没动 */
+    const su=$('#sumUpd'); if(su) su.onclick=async()=>{
+      su.disabled=true; su.textContent='更新中…';
+      const stEl=$('#sumState'); if(stEl) stEl.textContent='正在整理新消息，可能要十几秒…';
+      try{
+        const r=await post('/api/memory/update',{chat_id:msgChat});
+        if(r && r.skipped) toast(r.reason||'没有新消息','');
+        else if(r && r.ok) toast(`已更新 ${r.new||0} 条 · 记到 ${tsf(r.digest_until)}`,'ok');
+        else toast('更新失败：'+((r&&r.reason)||'未知原因'),'err');
+      }catch(e){ toast('更新失败：'+e.message,'err'); }
+      render();
+    };
+    const sa=$('#sumAll'); if(sa) sa.onclick=async()=>{
+      if(!confirm('整理全部聊天会重读该会话全部历史，可能几分钟；继续？')) return;
+      try{
+        await post('/api/memory/rebuild',{chat_id:msgChat});
+        $('#sumState').textContent='整理中…（可离开此页）';
+        const t=setInterval(async()=>{
+          try{
+            const j=await api('/api/memory/status?chat_id='+encodeURIComponent(msgChat));
+            if(j.state==='done'||j.state==='error'){
+              clearInterval(t);
+              toast(j.state==='done'?'整理完成':'整理失败：'+(j.error||''), j.state==='done'?'ok':'err');
+              render();
+            }
+          }catch(e){ clearInterval(t); }
+        }, 3000);
+      }catch(e){ toast(e.message,'err'); }
+    };
+    const outboxReview = view.querySelector('#outboxReview');
+    if(outboxReview) bindOutboxReview(outboxReview);
+    document.querySelectorAll('[data-ob]').forEach(b=>b.onclick=async()=>{
+      const act=b.dataset.ob, id=Number(b.dataset.id);
+      if(act==='cancel' && !confirm('取消这条待发消息？')) return;
+      try{ await post('/api/outbox/action',{id,action:act}); render(); }catch(e){ toast(e.message,'err'); }
+    });
+  }
+  if(tab==='overview'){
+    const rt=$('#rawToggle'); if(rt) rt.onclick=()=>{ SHOW_RAW=!SHOW_RAW; render(); };
+    const am=$('#auditMore'); if(am) am.onclick=()=>{ AUDIT_OPEN=!AUDIT_OPEN; render(); };
+    document.querySelectorAll('[data-remf]').forEach(b=>b.onclick=()=>{REM_FILTER=b.dataset.remf;render();});
+    const add=$('#rAdd');
+    if(add) add.onclick=async()=>{
+      const t=$('#rText').value.trim(), w=$('#rWhen').value;
+      if(!t||!w){ toast('内容和时间都要填'); return; }
+      try{ await post('/api/reminders',{text:t,due_ts:Math.floor(new Date(w).getTime()/1000)}); render(); }
+      catch(e){ toast(e.message,'err'); }
+    };
+    document.querySelectorAll('[data-goal]').forEach(b=>b.onclick=async()=>{
+      if(!confirm('归档这个目标？之后不再询问。')) return;
+      try{ await post('/api/growth/archive',{id:Number(b.dataset.goal)}); render(); }catch(e){ toast(e.message,'err'); }
+    });
+    document.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=async()=>{
+      if(!confirm('取消这条提醒？')) return;
+      try{ await post('/api/reminders/cancel',{id:Number(b.dataset.cancel)}); render(); }catch(e){ toast(e.message,'err'); }
+    });
+  }
+  if(tab==='persona'){
+    const collect=()=>({
+      profile:pProfile,
+      name:$('#pe_name').value, preferred_name:$('#pe_pref').value,
+      age:$('#pe_age').value, gender:$('#pe_gender').value, occupation:$('#pe_job').value,
+      traits:$('#pe_traits').value.split('\n'), flaws:$('#pe_flaws').value.split('\n'),
+      catchphrases:$('#pe_catch').value.split('\n'), never_do:$('#pe_neverdo').value.split('\n'),
+      never_say:$('#pe_neversay').value.split('\n'), sentence_length:$('#pe_len').value
+    });
+    const save=async()=>{ await post('/api/persona/edit', collect()); };
+    const s=$('#peSave'); if(s) s.onclick=async()=>{
+      try{ await save(); toast('已保存'); }catch(e){ toast(e.message,'err'); }
+    };
+    document.querySelectorAll('[data-pbind]').forEach(b=>b.onclick=async()=>{
+      const cid=b.dataset.pbind; const sel=document.querySelector(`[data-pobj="${CSS.escape(cid)}"]`);
+      const prof=sel?sel.value:''; if(!prof) return;
+      try{ const r=await post('/api/persona/binding',{chat_id:cid,profile:prof});
+        toast(`已保存：${r.current}`,'ok'); pChat=cid; pProfile=prof;
+        // ★ v6.5.14（三次审核 P2-01）：换绑人格后，故事分期下拉必须跟着换档案重取；
+        //   原来只在进设置页时取一次，换绑后仍显示旧档案的分期，选了就保存失败。
+        MODE_DATA = await api('/api/modes').catch(()=>MODE_DATA);
+        render();
+      }catch(e){ toast(e.message,'err'); }
+    });
+    document.querySelectorAll('[data-pview]').forEach(b=>b.onclick=()=>{
+      pChat=b.dataset.pview; pProfile=b.dataset.prof||''; render();
+    });
+    const psel=$('#pProfileSel'); if(psel) psel.onchange=()=>{ pProfile=psel.value; render(); };
+    const ms=$('#memSel'); if(ms) ms.onchange=()=>{ pChat=ms.value; pProfile=''; render(); };
+    const mu=$('#memUpd'); if(mu) mu.onclick=async()=>{
+      if(!pChat){ toast('请先选择会话','err'); return; }
+      mu.disabled=true; mu.textContent='更新中…';
+      const stEl=$('#memState'); if(stEl) stEl.textContent='整理新消息中…';
+      try{
+        const r=await post('/api/memory/update',{chat_id:pChat});
+        if(r && r.skipped) toast(r.reason||'没有新消息','');
+        else if(r && r.ok) toast(`已更新 ${r.new||0} 条 · 记到 ${tsf(r.digest_until)}`,'ok');
+        else toast('更新失败：'+((r&&r.reason)||'未知原因'),'err');
+      }catch(e){ toast('更新失败：'+e.message,'err'); }
+      render();
+    };
+    const mr=$('#memRebuild'); if(mr) mr.onclick=async()=>{
+      if(!pChat){ toast('请先选择会话','err'); return; }
+      if(!confirm('全量重建会读完这个会话的全部历史并多次调用模型，可能几分钟；继续？')) return;
+      try{ await post('/api/memory/rebuild',{chat_id:pChat});
+        toast('已开始，几分钟后回来看','ok');
+        if($('#memState')) $('#memState').textContent='全量重建中…';
+      }
+      catch(e){ toast(e.message,'err'); }
+    };
+    const cp=$('#peCompile'); if(cp) cp.onclick=async()=>{
+      const out=$('#peOut'); out.classList.remove('hide'); out.textContent='保存并编译中…';
+      try{
+        await save();
+        const r=await post('/api/action',{name:'compile'});
+        out.textContent=(r.ok?'✅ 编译完成':'❌ 编译未通过')+'\n'+(r.tail||[]).join('\n');
+        if(r.ok) setTimeout(render,1200);
+      }catch(e){ out.textContent='❌ '+e.message; }
+    };
+    const dr=$('#peDraft'); if(dr) dr.onclick=async()=>{
+      const out=$('#peOut'); out.classList.remove('hide'); out.textContent='从材料起草中…';
+      try{
+        const r=await api('/api/persona/autodraft?profile='+encodeURIComponent(pProfile));
+        const f=r.fields||{};
+        const set=(id,v)=>{const el=$('#'+id); if(el) el.value=Array.isArray(v)?v.join('\n'):(v??'');};
+        set('pe_name',f.name); set('pe_pref',f.preferred_name); set('pe_age',f.age);
+        set('pe_gender',f.gender); set('pe_job',f.occupation);
+        set('pe_traits',f.traits); set('pe_flaws',f.flaws); set('pe_catch',f.catchphrases);
+        set('pe_neverdo',f.never_do); set('pe_neversay',f.never_say);
+        set('pe_len',f.sentence_length);
+        out.textContent='✅ 已填入草稿（未保存）。检查后点「保存并编译」。\n'+
+          (r.info?JSON.stringify(r.info,null,1):'');
+      }catch(e){ out.textContent='❌ '+e.message; }
+    };
+    const bs=$('#peBioSave'); if(bs) bs.onclick=async()=>{
+      try{ const r=await post('/api/persona/material',{kind:'bio',text:$('#peBio').value,profile:pProfile});
+        toast(`传记已保存（${r.chars} 字符）`); }catch(e){ toast(e.message,'err'); }
+    };
+    const cs=$('#peCorpusSave'); if(cs) cs.onclick=async()=>{
+      try{ const r=await post('/api/persona/material',{kind:'corpus',text:$('#peCorpus').value,profile:pProfile});
+        toast(`语料已保存（${r.chars} 字符）`); }catch(e){ toast(e.message,'err'); }
+    };
+    const bf=$('#peBioFile'); if(bf) bf.onchange=()=>{
+      const f=bf.files[0]; if(!f) return; const rd=new FileReader();
+      rd.onload=()=>{ $('#peBio').value=rd.result; }; rd.readAsText(f,'utf-8');
+    };
+    const cf=$('#peCorpusFile'); if(cf) cf.onchange=()=>{
+      const f=cf.files[0]; if(!f) return; const rd=new FileReader();
+      rd.onload=()=>{ $('#peCorpus').value=rd.result; }; rd.readAsText(f,'utf-8');
+    };
+  }
+  if(tab==='settings'){
+    /* ---- 三种模式（按会话）---- */
+    document.querySelectorAll('[data-mt="mode_type"]').forEach(el=>el.onchange=()=>{
+      const tr=el.closest('tr'), period=tr.querySelector('[data-mt="period"]');
+      const roleplay=el.value==='roleplay';
+      period.disabled=!roleplay||period.dataset.hasPeriods!=='true';
+      document.getElementById(period.id+'Hint').hidden=!roleplay;
+      tr.querySelector('[data-mt="alter"]').disabled=!roleplay;
+    });
+    document.querySelectorAll('[data-period-profile]').forEach(b=>b.onclick=async()=>{
+      pProfile=b.dataset.periodProfile; switchPage('profiles'); await render();
+      const file=$('#peBioFile'); file?.scrollIntoView({block:'center'}); file?.focus();
+    });
+    const mtSave=$('#mtSave'); if(mtSave) mtSave.onclick=async()=>{
+      const msg=$('#mtMsg');
+      const byChat={};
+      document.querySelectorAll('[data-mt-wxid]').forEach(el=>{
+        const id=el.dataset.mtWxid, k=el.dataset.mt;
+        byChat[id]=byChat[id]||{};
+        byChat[id][k]=el.value;
+      });
+      const rows=Object.entries(byChat);
+      if(!rows.length){ toast('没有可保存的会话','err'); return; }
+      if(!confirm(`保存 ${rows.length} 个会话的模式？按会话即时生效。`)) return;
+      msg.textContent='保存中…';
+      let ok=0; const fail=[];
+      for(const [cid,v] of rows){
+        try{
+          await post('/api/modes',{chat_id:cid, mode_type:v.mode_type,
+            period:v.period||'', run:'main', alter:v.alter||''});
+          ok++;
+        }catch(e){ fail.push(`${cid}：${e.message}`); }
+      }
+      msg.textContent = fail.length ? `已保存 ${ok}，失败 ${fail.length}` : `已保存 ${ok} 个会话`;
+      if(fail.length) toast(fail.slice(0,2).join(' / '),'err');
+      else { toast('模式已保存，下一轮生效'); render(); }
+    };
+    /* ---- v4.8.0 回滚入口 ---- */
+    try{
+      const vs=await api('/api/versions');
+      const sel=$('#rbVer');
+      if(sel) sel.innerHTML='<option value="">选择版本…</option>'+vs.versions.map(v=>
+        `<option value="${esc(v.version)}">v${esc(v.version)} · ${esc(v.file)}</option>`).join('');
+    }catch(e){}
+    const rb=$('#rbGo'); if(rb) rb.onclick=async()=>{
+      const v=$('#rbVer').value, msg=$('#rbMsg');
+      if(!v){ toast('先选择要回滚的版本','err'); return; }
+      if(!confirm(`确定回滚到 v${v}？会停服、替换代码、再启动。`)) return;
+      const typed=prompt('输入 ROLLBACK 确认回滚');
+      if(typed!=='ROLLBACK'){ toast('未回滚'); return; }
+      msg.textContent='回滚中…';
+      try{
+        const r=await post('/api/rollback',{version:v,confirm:'ROLLBACK'});
+        msg.textContent=r.ok?'回滚完成':'回滚失败（见下方输出）';
+        const out=$('#actOut'); if(out){ out.classList.remove('hide'); out.textContent=r.output||''; }
+        toast(r.ok?'回滚完成':'回滚失败，请看输出',r.ok?'':'err');
+      }catch(e){ msg.textContent=e.message; toast(e.message,'err'); }
+    };
+    /* ---- v4.8.0 群白名单编辑 ---- */
+    try{
+      const gd=await api('/api/groups');
+      if(id!==renderId) return;
+      GROUPS_EDIT=JSON.parse(JSON.stringify(gd.allow||[]));
+      const box=$('#grpRows'), ga=$('#grpAdd'), gs=$('#grpSave'), msg=$('#grpMsg');
+      const draw=()=>{
+        const head=['群标识','显示名','@ 名','类型','知识范围','回复模式','每小时上限','操作'];
+        const rows=GROUPS_EDIT.map((g,i)=>{
+          const attrs=(key,col)=>`data-gi="${i}" data-gk="${key}" aria-label="第 ${i+1} 个群：${head[col]}"`;
+          return stackRow([
+            [head[0],`<input ${attrs('chatroom',0)} value="${esc(g.chatroom)}" required>`],
+            [head[1],`<input ${attrs('name',1)} value="${esc(g.name)}">`],
+            [head[2],`<input ${attrs('mention_names',2)} value="${esc((g.mention_names||[]).join(', '))}">`],
+            [head[3],`<select ${attrs('kind',3)}><option value="chat">普通聊天群</option>
+              <option value="business" ${g.kind==='business'?'selected':''}>商家客户群</option></select>`],
+            [head[4],`<input ${attrs('business_scope',4)} placeholder="留空=店铺默认" value="${esc(g.business_scope)}" ${g.kind==='business'?'':'disabled'}>`],
+            [head[5],`<select ${attrs('reply_mode',5)}>${[['mention_only','仅 @ 助手'],['keywords','@ 或关键词'],['auto','自动回复']].map(([v,l])=>
+              `<option value="${v}" ${g.reply_mode===v?'selected':''}>${l}</option>`).join('')}</select>`],
+            [head[6],`<input type="number" ${attrs('max_replies_per_hour',6)} min="1" max="60" required value="${esc(g.max_replies_per_hour??10)}">`],
+            ['',`<button class="btn danger" data-gdel="${i}" aria-label="移除第 ${i+1} 个群">移除</button>`]]);
+        });
+        box.innerHTML=table(head,rows,'白名单为空；点「添加群」配置第一个群。',true);
+        box.querySelectorAll('[data-gi]').forEach(el=>{
+          const update=()=>{
+            const g=GROUPS_EDIT[Number(el.dataset.gi)], key=el.dataset.gk;
+            g[key]=key==='mention_names'?el.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean):el.value;
+            if(key==='kind') el.closest('tr').querySelector('[data-gk="business_scope"]').disabled=el.value!=='business';
+          };
+          el.oninput=el.onchange=update;
+        });
+        box.querySelectorAll('[data-gdel]').forEach(b=>b.onclick=()=>{
+          GROUPS_EDIT.splice(Number(b.dataset.gdel),1); gs.disabled=false; draw(); ga.focus();
+        });
+      };
+      draw();
+      ga.disabled=false; gs.disabled=!GROUPS_EDIT.length; msg.textContent=gd.enabled?'':'群聊总开关未开启，可在「配置」中开启。';
+      ga.onclick=()=>{
+        GROUPS_EDIT.push({chatroom:'',name:'',mention_names:[],kind:'chat',reply_mode:'mention_only',
+                          max_replies_per_hour:10,owner_name:'',owner_public:[]});
+        gs.disabled=false; draw(); box.querySelectorAll('[data-gk="chatroom"]')[GROUPS_EDIT.length-1].focus();
+      };
+      gs.onclick=async()=>{
+        const invalid=box.querySelector('input:invalid');
+        if(invalid){ invalid.reportValidity(); return; }
+        if(!confirm(`覆盖保存 ${GROUPS_EDIT.length} 个群？重启后生效。`)) return;
+        gs.disabled=ga.disabled=true;
+        try{ const r=await post('/api/groups',{allow:GROUPS_EDIT});
+             msg.textContent=`已保存 ${r.count} 个群`; toast('群白名单已保存'); showRestartBanner(); }
+        catch(e){ msg.textContent=e.message; }
+        finally{ gs.disabled=ga.disabled=false; }
+      };
+    }catch(e){ const m=$('#grpMsg'); if(m) m.textContent='群白名单读取失败：'+e.message; }
+    const v4Save=$('#v4Save');
+    const inputs=Array.from(document.querySelectorAll('[data-budget]'));
+    const markBudget=(el,message)=>{
+      el.setAttribute('aria-invalid',String(Boolean(message)));
+      document.getElementById(el.id+'Error').textContent=message;
+    };
+    inputs.forEach(el=>el.oninput=()=>markBudget(el,''));
+    if(v4Save&&!v4Save.disabled) v4Save.onclick=async()=>{
+      const msg=$('#v4Msg');
+      const invalid=inputs.filter(el=>!el.validity.valid);
+      inputs.forEach(el=>markBudget(el,el.validity.valid?'':`请输入 ${Number(el.min).toLocaleString('zh-CN')}–${Number(el.max).toLocaleString('zh-CN')} 之间的整数。`));
+      if(invalid.length){ msg.textContent='未保存，请更正标记的预算。'; invalid[0].focus(); return; }
+      const budgets=Object.fromEntries(inputs.map(el=>[el.dataset.budget,el.valueAsNumber]));
+      v4Save.disabled=true; msg.textContent='保存中…';
+      try{
+        const r=await post('/api/v4',{engine:$('#v4Engine').value, memory_mode:$('#v4Mode').value,...budgets,
+          group_memory_mode:$('#v4Group').value,
+          business_memory_mode:$('#v4Biz').value,
+          judge_enabled:$('#v4Judge').checked,
+          judge_mode:$('#v4JudgeMode').value,
+          group_persona_mode:$('#v4GroupPersona').value,
+          business_persona_mode:$('#v4BizPersona').value,
+          shadow_enabled:$('#v4Shadow').checked,
+          shadow_chats:$('#v4ShadowChats').value,
+          shadow_max_turns:Number($('#v4ShadowTurns').value)||0});
+        inputs.forEach(el=>{if(r.applied?.[el.dataset.budget]!=null) el.value=r.applied[el.dataset.budget];});
+        msg.textContent='已保存，下一轮生效。';
+        toast('V4 设置已保存，下一轮生效','ok');
+      }catch(e){
+        const affected=inputs.filter(el=>e.fields?.[el.dataset.budget]);
+        affected.forEach(el=>markBudget(el,e.fields[el.dataset.budget]));
+        msg.textContent=affected.length?'未保存，请更正标记的预算。':e.message;
+        if(affected.length) affected[0].focus();
+      }finally{ v4Save.disabled=false; }
+    };
+    const v4Boot=$('#v4Boot'); if(v4Boot) v4Boot.onclick=async()=>{
+      const msg=$('#v4SceneMsg'); if(msg) msg.textContent='初始化中…';
+      try{ const r=await post('/api/v4/bootstrap',{});
+        const c=r.counts||{};
+        if(msg) msg.textContent=`模板 +${r.templates||0} · 索引 +${(r.index||{}).indexed||0} · 账本 ${c.character_events||0}/${c.conversation_events||0}`;
+        toast('V4 数据已初始化（canon 仍需手动抽取并确认）','ok'); render();
+      }catch(e){ if(msg) msg.textContent=e.message; toast(e.message,'err'); }
+    };
+    const v4ShadowView=$('#v4ShadowView'); if(v4ShadowView) v4ShadowView.onclick=async()=>{
+      const out=$('#v4ShadowOut'); if(!out) return;
+      out.classList.remove('hide'); out.textContent='读取中…';
+      try{
+        const r=await api('/api/v4/shadow?limit=20');
+        const rows=r.rows||[];
+        out.textContent=`文件：${r.file}\n总记录：${r.count} 条\n\n`
+          + (rows.length? rows.slice().reverse().map(x=>
+              `[${new Date((x.ts||0)*1000).toLocaleString()}] ${x.chat_id} · v4 ${x.v4_chars}字 / v3 ${x.v3_chars}字 · ${x.ms}ms\n`
+              +`  v4: ${(x.v4||'').slice(0,120)}\n  v3: ${(x.v3||'').slice(0,120)}`).join('\n\n')
+            : '（暂无记录；开启影子并聊几轮后回来看）');
+      }catch(e){ out.textContent='读取失败：'+e.message; }
+    };
+    const v4SceneLoad=$('#v4SceneLoad'); if(v4SceneLoad && activePage.key==='scene'){
+      const loadScene=async()=>{
+        const chatSelect=$('#v4SceneChat');
+        if(!chatSelect || activePage.key!=='scene') return;
+        try{
+          const r=await api('/api/v4/scene?chat_id='+encodeURIComponent(chatSelect.value));
+          const sceneText=$('#v4SceneText');
+          if(activePage.key==='scene' && sceneText) sceneText.value=JSON.stringify(r.scene||{},null,1);
+        }catch(e){ if(activePage.key==='scene') toast(e.message,'err'); }
+      };
+      v4SceneLoad.onclick=loadScene;
+      $('#v4SceneChat').onchange=loadScene;
+      setTimeout(loadScene,100);
+    }
+    // 场景模板库：列 → 取 → 存 → 套用 → 删（每次操作后回读，不只信返回体）
+    const v4TplSel=$('#v4TplSel');
+    const tplMsg=t=>{ const m=$('#v4TplMsg'); if(m) m.textContent=t||''; };
+    const tplList=async(keep)=>{
+      try{
+        const r=await api('/api/v4/scene/templates');
+        const list=r.templates||[];
+        if(v4TplSel){
+          const cur=keep??v4TplSel.value;
+          v4TplSel.innerHTML='<option value="">（无模板）</option>'+list.map(t=>
+            `<option value="${esc(t.name)}">${esc(t.name)}${(t.beats||[]).length?' · '+ (t.beats||[]).length+'节拍':''}</option>`).join('');
+          if(cur) v4TplSel.value=cur;
+        }
+        tplMsg(list.length?`共 ${list.length} 个模板`:'暂无模板');
+        return list;
+      }catch(e){ tplMsg(e.message); return []; }
+    };
+    if(v4TplSel && activePage.key==='scene'){
+      tplList();
+      v4TplSel.onchange=async()=>{
+        const n=v4TplSel.value; if(!n){ tplMsg(''); return; }
+        try{
+          const list=await tplList(n);
+          const t=list.find(x=>x.name===n);
+          if(t){ const o={...t}; delete o.name;
+            $('#v4SceneText').value=JSON.stringify(o,null,1);
+            $('#v4TplName').value=n; tplMsg(`已载入模板「${n}」（未套用，点“套用”才生效）`); }
+        }catch(e){ tplMsg(e.message); }
+      };
+      $('#v4TplSaveNew').onclick=async()=>{
+        const name=($('#v4TplName').value||'').trim();
+        if(!name){ toast('先填模板名','err'); return; }
+        let obj={}; try{ obj=JSON.parse($('#v4SceneText').value||'{}'); }catch(e){ toast('场景必须是合法 JSON','err'); return; }
+        try{ const r=await post('/api/v4/scene/template',{name,template:obj});
+          tplMsg(`已保存模板「${name}」`);
+          toast('模板已保存','ok');
+          if(v4TplSel){ v4TplSel.innerHTML='<option value="">（无模板）</option>'+
+            (r.templates||[]).map(t=>`<option value="${esc(t.name)}">${esc(t.name)}</option>`).join('');
+            v4TplSel.value=name; }
+        }catch(e){ tplMsg(e.message); toast(e.message,'err'); }
+      };
+      $('#v4TplApply').onclick=async()=>{
+        const name=v4TplSel.value; const cid=$('#v4SceneChat').value;
+        if(!name){ toast('先选模板','err'); return; }
+        if(!cid){ toast('先选会话','err'); return; }
+        try{ const r=await post('/api/v4/scene/template/apply',{chat_id:cid,name,reset:true});
+          $('#v4SceneText').value=JSON.stringify(r.scene||{},null,1);
+          tplMsg(`已套用「${name}」到当前会话（节拍/轮次已归零）`);
+          toast('模板已套用，下一轮生效','ok');
+        }catch(e){ tplMsg(e.message); toast(e.message,'err'); }
+      };
+      $('#v4TplDel').onclick=async()=>{
+        const name=v4TplSel.value;
+        if(!name){ toast('先选模板','err'); return; }
+        try{ const r=await post('/api/v4/scene/template/delete',{name});
+          tplMsg(r.deleted?`已删除「${name}」`:`模板「${name}」不存在`);
+          if(v4TplSel){ v4TplSel.innerHTML='<option value="">（无模板）</option>'+
+            (r.templates||[]).map(t=>`<option value="${esc(t.name)}">${esc(t.name)}</option>`).join(''); }
+          $('#v4TplName').value='';
+        }catch(e){ tplMsg(e.message); toast(e.message,'err'); }
+      };
+    }
+    const v4LedgerSync=$('#v4LedgerSync'); if(v4LedgerSync) v4LedgerSync.onclick=async()=>{
+      const cid=$('#v4SceneChat').value; const msg=$('#v4LedgerMsg'); if(msg) msg.textContent='同步中…';
+      try{ const r=await post('/api/v4/ledger/sync',{chat_id:cid});
+        const c2=await api('/api/v4/ledger?chat_id='+encodeURIComponent(cid));
+        if(msg) msg.textContent=`已同步 ${r.synced||0} 条；账本 ${c2.counts?.conversation_events||0} 条`;
+        const pre=$('#v4LedgerPre'); if(pre){ pre.classList.remove('hide');
+          pre.textContent=(r.recent||[]).map(x=>`${new Date((x.ts||0)*1000).toLocaleString()} ${x.kind||''} ${x.title||''}`).join('\n'); }
+        toast('对话账本已同步','ok'); render();
+      }catch(e){ if(msg) msg.textContent=e.message; toast(e.message,'err'); }
+    };
+    const v4WorldSave=$('#v4WorldSave'); if(v4WorldSave) v4WorldSave.onclick=async()=>{
+      let obj={}; try{ obj=JSON.parse($('#v4WorldText').value||'{}'); }catch(e){ toast('World 必须是合法 JSON','err'); return; }
+      // ★ F-027：显式带当前档案，避免始终写默认 profile。
+      try{ await post('/api/v4/world',{world:obj, profile:(typeof pProfile!=='undefined'?pProfile:'')}); $('#v4WorldMsg').textContent='已保存'; toast('World 已保存，下一轮生效','ok'); render(); }
+      catch(e){ $('#v4WorldMsg').textContent=e.message; toast(e.message,'err'); }
+    };
+    const v4Export=$('#v4Export'); if(v4Export) v4Export.onclick=async()=>{
+      const msg=$('#v4SceneMsg'); if(msg) msg.textContent='导出中…';
+      try{ const r=await post('/api/v4/export',{}); if(msg) msg.textContent='已导出：'+r.out;
+        toast('V4 备份已导出','ok');
+      }catch(e){ if(msg) msg.textContent=e.message; toast(e.message,'err'); }
+    };
+    const v4Import=$('#v4Import'); if(v4Import) v4Import.onclick=async()=>{
+      const path=prompt('输入 V4 备份 JSON 的绝对路径'); if(!path) return;
+      const ok=prompt('会写入 character/账本/场景；输入 IMPORT 确认'); if(ok!=='IMPORT'){toast('未导入');return;}
+      try{ const r=await post('/api/v4/import',{path:path,confirm:'IMPORT'});
+        const b=r.before||{}, a=r.after||{}, probs=(r.problems||[]);
+        const line=`导入 ${r.imported||0} 条｜核心 v${a.core_version||0}（${(a.core_hash||'').slice(0,8)}）`
+          +`｜角色账本 ${b.character_events||0}→${a.character_events||0}`
+          +`｜对话账本 ${b.conversation_events||0}→${a.conversation_events||0}`;
+        const msg=$('#v4SceneMsg'); if(msg) msg.textContent=line+(probs.length?'｜校验未过':'｜校验通过');
+        const out=$('#v4ImportOut');
+        if(out){ out.classList.remove('hide');
+          out.textContent=line+'\n'+(probs.length?('校验问题：\n- '+probs.join('\n- ')+'\n'):'校验：全部通过\n')
+            +'\n'+(r.out||''); }
+        toast(probs.length?('导入有异常：'+probs.join('；')):'导入并校验通过', probs.length?'err':'ok');
+        render();
+      }
+      catch(e){ toast(e.message,'err'); }
+    };
+    const v4Compile=$('#v4Compile'); if(v4Compile) v4Compile.onclick=async()=>{
+      const msg=$('#v4SceneMsg'); if(msg) msg.textContent='编译中…';
+      try{ const r=await post('/api/v4/compile',{}); if(msg) msg.textContent='已编译：'+r.out;
+        toast('V4 character.json 已编译','ok');
+      }catch(e){ if(msg) msg.textContent=e.message; toast(e.message,'err'); }
+    };
+    const v4CanonDraft=$('#v4CanonDraft'); if(v4CanonDraft) v4CanonDraft.onclick=async()=>{
+      const msg=$('#v4SceneMsg'); if(msg) msg.textContent='抽取中…（可能 1–3 分钟）';
+      try{ const r=await post('/api/v4/canon',{}); if(msg) msg.textContent='草稿：'+r.out;
+        toast('canon 草稿已生成，人工确认后再入账本','ok');
+      }catch(e){ if(msg) msg.textContent=e.message; toast(e.message,'err'); }
+    };
+    const v4CoreActivate=$('#v4CoreActivate'); if(v4CoreActivate) v4CoreActivate.onclick=async()=>{
+      const v=Number($('#v4CoreVer').value||0); if(!v){toast('没有可激活版本','err');return;}
+      try{ await post('/api/v4/core/activate',{version:v});
+        $('#v4CoreMsg').textContent='已激活 v'+v; toast('核心版本已激活，下一轮生效','ok'); render();
+      }catch(e){ $('#v4CoreMsg').textContent=e.message; toast(e.message,'err'); }
+    };
+    const v4CoreDiff=$('#v4CoreDiff'); if(v4CoreDiff) v4CoreDiff.onclick=async()=>{
+      // ★ v6.5.4（P2-02）：原来比的是「最早版本 vs 最新版本」，跟页面上"激活/所选"无关。
+      //   现在比「当前激活版本 → 下拉所选版本」，并在结果里写明是哪两个。
+      const _vc=V4CORE||{};
+      const act=Number((_vc.core&&_vc.core.version)||0);
+      const sel=Number(($('#v4CoreVer')||{}).value||0);
+      if(!act){toast('还没有激活版本','err');return;}
+      if(!sel){toast('先在下拉里选一个要对比的版本','err');return;}
+      if(sel===act){toast(`选中的就是当前激活版本 v${act}`,'err');return;}
+      try{ const r=await post('/api/v4/core/diff',{v1:act,v2:sel});
+        const pre=$('#v4CoreDiffOut'); pre.classList.remove('hide');
+        pre.textContent=`激活 v${act} → 所选 v${sel}（- 为激活版，+ 为所选版）\n\n`+(r.diff||'无差异');
+      }catch(e){ toast(e.message,'err'); }
+    };
+    const v4CanonApply=$('#v4CanonApply'); if(v4CanonApply) v4CanonApply.onclick=async()=>{
+      const msg=$('#v4SceneMsg'); if(msg) msg.textContent='写入中…';
+      try{ const r=await post('/api/v4/canon/apply',{}); if(msg) msg.textContent=`已写入 ${r.imported||0} 条`;
+        toast('canon 已写入角色账本','ok'); render();
+      }catch(e){ if(msg) msg.textContent=e.message; toast(e.message,'err'); }
+    };
+    const v4SceneSave=$('#v4SceneSave'); if(v4SceneSave) v4SceneSave.onclick=async()=>{
+      let obj={}; try{ obj=JSON.parse($('#v4SceneText').value||'{}'); }catch(e){ toast('场景必须是合法 JSON','err'); return; }
+      try{ await post('/api/v4/scene',{chat_id:$('#v4SceneChat').value,scene:obj});
+        $('#v4SceneMsg').textContent='已保存'; toast('场景已保存，下一轮生效','ok');
+      }catch(e){ $('#v4SceneMsg').textContent=e.message; toast(e.message,'err'); }
+    };
+    document.querySelectorAll('[data-sw]').forEach(b=>b.onclick=async()=>{
+      const _msg=b.dataset.sw==='dry_run'
+        ? (b.dataset.v==='1'?'开启干跑模式？开启后所有回复只记录、不发送。':'关闭干跑模式？')
+        : '确定切换？';
+      if(!confirm(_msg)) return;
+      try{ await post('/api/settings',{key:b.dataset.sw,value:b.dataset.v==='1'}); render(); }catch(e){ toast(e.message,'err'); }
+    });
+    document.querySelectorAll('[data-save]').forEach(b=>b.onclick=async()=>{
+      const gid=b.dataset.save;
+      const fs=CFG.fields.filter(f=>f.group===gid);
+      let changed=0, needRestart=false;
+      /* v4.7.0：旧版逐项 POST、任一失败即 return，已成功项不回滚也不汇总，
+         用户无法判断「改了哪几项、哪几项没生效」。改为收集全部结果再一次性汇报。 */
+      const okList=[], failList=[];
+      for(const f of fs){
+        const el=document.querySelector(`[data-path="${f.path}"]`); if(!el) continue;
+        let val = f.type==='bool' ? el.checked : el.value;
+        if(f.type==='secret' && !val) continue;
+        /* v4.8.0：json 字段用规范化 JSON 比对，避免缩进/换行造成"永远有改动" */
+        if(f.type==='json'){
+          let parsed;
+          try{ parsed=JSON.parse(String(val||'{}')); }
+          catch(e){ failList.push(`${f.label}：JSON 不合法`); continue; }
+          val=parsed;
+          const oldJson=JSON.stringify(f.value||{}), nowJson=JSON.stringify(parsed);
+          if(oldJson===nowJson) continue;
+        }
+        const old = f.type==='list' ? (f.value||[]).join(',') : String(f.value??'');
+        const now = f.type==='list' ? String(val).replace(/，/g,',') : String(val);
+        if(f.type!=='json' && (f.type==='bool' ? (val===!!f.value) : (now===old))) continue;
+        if(f.danger && !confirm(`${f.label} 属于危险项，确定修改？`)) continue;
+        try{ const r=await post('/api/config',{path:f.path,value:val});
+             changed++; okList.push(f.label); if(r.restart) needRestart=true; }
+        catch(e){ failList.push(`${f.label}：${e.message}`); }
+      }
+      if(failList.length) toast(`已保存 ${okList.length} 项；失败 ${failList.length} 项：${failList.slice(0,3).join(' / ')}`,'err');
+      else toast(changed?`已保存 ${changed} 项${needRestart?'，重启助手后生效':''}`:'没有改动');
+      if(needRestart) showRestartBanner();
+      if(changed&&!failList.length) render();
+    });
+    document.querySelectorAll('[data-act]').forEach(b=>b.onclick=async()=>{
+      const a=b.dataset.act;
+      if(a==='svc-start'){ try{ await post('/api/service',{action:'start'}); toast('已发送启动'); }catch(e){ toast(e.message,'err'); } return; }
+      if(a==='svc-stop'){ if(!confirm('停止助手？停止期间不回复任何消息。')) return;
+        try{ await post('/api/service',{action:'stop'}); toast('已停止'); }catch(e){ toast(e.message,'err'); } return; }
+      if(a==='restart' && !confirm('重启助手？约 30 秒内不回复消息。')) return;
+      if(a==='tsend'){
+        const txt=$('#tsText').value.trim(); if(!txt){ toast('先填内容'); return; }
+        const to=$('#tsTo').value.trim();
+        if(!confirm(to?`发一条测试消息给已授权目标「${to}」？`:'未填目标：发给唯一授权主会话？')) return;
+        const out=$('#tsOut'); if(out) out.textContent='解析目标中…';
+        try{
+          const r=await post('/api/test_send',{text:txt,target:to});
+          if(r.dry_run || !r.queued){
+            if(out) out.textContent=`🧪 演练终态（干跑未发送，不会迟到实发）→ ${r.to||''}`;
+            toast('当前为干跑：已记演练终态，未入队','');
+            return;
+          }
+          if(out) out.textContent=`已入队（${r.to}），等待主进程…`;
+          for(let i=0;i<8;i++){
+            await new Promise(x=>setTimeout(x,1500));
+            const st=await api('/api/delivery?op=test_status&id='+encodeURIComponent(r.id));
+            if(st.status==='sent'){ if(out) out.textContent=`✅ 已发送 → ${r.to}`; toast('测试消息已发送','ok'); return; }
+            if(st.status==='dry_run'){ if(out) out.textContent=`🧪 演练终态（未发送）→ ${r.to}`; return; }
+            if(st.status==='blocked'){ if(out) out.textContent=`🚫 已拦截：${st.error||st.reason||'原因未提供'}`; toast('已拦截','err'); return; }
+            if(st.status==='draft-left'||st.status==='unknown'){
+              if(out) out.textContent=`⚠️ 待核对（${st.status}）：${st.error||st.reason||''}`; toast('进入待核对，请人工确认','err'); return; }
+            if(st.status==='failed'){ if(out) out.textContent=`❌ 失败：${st.error||'未知'}`; toast('测试消息失败：'+st.error,'err'); return; }
+            if(out) out.textContent=`排队中（第 ${st.attempts||0} 次）…`;
+          }
+          if(out) out.textContent='仍在队列，稍后到「待发」查看';
+          toast('已入队，稍后到待发队列查看','');
+        }catch(e){ if(out) out.textContent='❌ '+e.message; toast(e.message,'err'); }
+        return;
+      }
+      if(a==='backups'){
+        try{
+          const [b,u]=await Promise.all([api('/api/backups'),api('/api/updates')]);
+          const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent=`当前版本：v${u.version}\n\n备份（${b.length}）：\n`+
+            b.map(x=>`  ${x.file}  ${(x.size/1048576).toFixed(1)}MB  ${x.time}`).join('\n')+
+            `\n\n发布包（${u.packages.length}）：\n`+
+            u.packages.map(x=>`  ${x.file}  ${(x.size/1048576).toFixed(1)}MB  ${x.time}`).join('\n');
+        }catch(e){ toast(e.message,'err'); }
+        return;
+      }
+      if(a==='upcheck'){
+        try{
+          const u=await api('/api/updates');
+          const file=prompt('输入 dist 下的升级包文件名：\n'+u.packages.slice(0,8).map(x=>x.file).join('\n'));
+          if(!file) return;
+          const r=await post('/api/upgrade/check',{file});
+          const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent=(r.ok?'✅ 预览（未执行）':'❌ 预览失败')+'\n'+r.output;
+        }catch(e){ toast(e.message,'err'); }
+        return;
+      }
+      if(a==='upgrade'){
+        if(!confirm('升级会停服、替换代码并重启，确定继续？')) return;
+        try{
+          const u=await api('/api/updates');
+          const file=prompt('输入要升级到的包文件名：\n'+u.packages.slice(0,8).map(x=>x.file).join('\n'));
+          if(!file) return;
+          const typed=prompt('确认升级？请输入 UPGRADE');
+          if(typed!=='UPGRADE'){ toast('未输入 UPGRADE，已取消'); return; }
+          const r=await post('/api/upgrade',{file,confirm:'UPGRADE'});
+          const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent=(r.ok?'✅ 升级完成':'❌ 升级失败')+
+            `\n停服=${r.stop} 残留=${JSON.stringify(r.left)} 启动=${r.start} 就绪=${r.ready} 已回滚=${r.rolled_back}`+
+            (r.failure?' 失败='+r.failure:'')+`\n`+r.output;
+        }catch(e){ toast(e.message,'err'); }
+        return;
+      }
+      if(a==='restore'){
+        if(!confirm('恢复备份会停服并覆盖当前数据库，确定继续？')) return;
+        try{
+          const b=await api('/api/backups');
+          if(!b.length){ toast('没有可用备份'); return; }
+          const file=prompt('输入要恢复的备份文件名：\n'+b.slice(0,5).map(x=>x.file).join('\n'));
+          if(!file) return;
+          const typed=prompt('确认恢复？请输入 RESTORE');
+          if(typed!=='RESTORE'){ toast('未输入 RESTORE，已取消'); return; }
+          const r=await post('/api/backup/restore',{file,confirm:'RESTORE'});
+          toast(r.ok?'已恢复并重启':'恢复完成但启动失败：'+(r.detail||''));
+        }catch(e){ toast(e.message,'err'); }
+        return;
+      }
+      if(a==='doctor'){
+        try{ const d=await api('/api/delivery?op=doctor'); const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent='体检：'+(d.ok?'通过':'有失败项')+'\n'+d.items.map(x=>`[${x.status.toUpperCase()}] ${x.name}：${x.detail}${x.hint?'  → '+x.hint:''}`).join('\n');
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='setup'){
+        try{
+          const d=await api('/api/onboarding');
+          const pre=$('#actOut'); if(pre){ pre.classList.remove('hide');
+            pre.textContent='首次配置检查：'+(d.ready?'全部通过':'有需处理项')+'\n'+
+              (d.items||[]).map(x=>`${x.ok?'✅':'❌'} ${x.label}${x.ok?'':' → '+(x.hint||'')}`).join('\n')+
+              '\n\n试发目标：'+((d.details||{}).test_target||{}).ok+' '+(((d.details||{}).test_target||{}).name||'')+
+              '\n隐私说明：'+(((d.details||{}).privacy||{}).ok?'已确认':'未确认（维护→确认隐私与试用说明）')+
+              '\n解释器一致：'+(((d.details||{}).interpreter||{}).consistent?'是':'否：'+(((d.details||{}).interpreter||{}).hint||'')); }
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='privacy'){
+        if(!confirm('已阅读 docs/隐私与试用说明.md，了解本机保存/模型接收字段/日志诊断与试用边界，并确认当前版本？')) return;
+        try{ const r=await post('/api/privacy/consent',{});
+          const pre=$('#actOut'); if(pre){ pre.classList.remove('hide');
+            pre.textContent='已确认隐私与试用说明：版本 '+(r.privacy||{}).consent_version; }
+          toast('已确认隐私说明','ok');
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='diag'){
+        try{
+          const pv=await post('/api/delivery',{op:'diag_preview'});
+          const pl=pv.payload||{};
+          const preview=`诊断包内容预览（仅结构化摘要，不含聊天正文/原始日志/密钥/原路径）\n`+
+            `成员：${(pv.members||[]).map(m=>m.name).join(', ')}\n`+
+            `版本：${pl.version||''}  DB：${JSON.stringify(pl.db||{})}\n`+
+            `日志文件数：${((pl.logs||{}).files||[]).length}  LLM 主机：${((pl.config||{}).llm||{}).base_url||''}\n\n确认生成并保存到本机 data/diag？`;
+          if(!confirm(preview)) return;
+          const d=await post('/api/delivery',{op:'diag'});
+          if(!d.ok){ toast(d.error_code||'生成失败','err'); return; }
+          const pre=$('#actOut'); if(pre){ pre.classList.remove('hide');
+            pre.textContent=`诊断包已保存到本机：data/diag/${d.name}（${d.bytes} 字节，泄漏扫描=${d.leaks}）\n成员：`+
+              (d.members||[]).map(m=>`${m.name}(${m.bytes}B)`).join(', '); }
+          window.open('/api/delivery/diag/file?name='+encodeURIComponent(d.name));
+          toast('诊断包已生成：'+d.name);
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='dexp'){
+        const pre=$('#actOut'); if(pre){ pre.classList.add('hide'); pre.textContent=''; }
+        let input;
+        try{ input=prompt('导出最近多少天？','30'); }catch(_){ return; }
+        if(input===null)return;                       // ★ F-203 取消：退出且不调用 API
+        const raw=String(input).trim();
+        if(!/^[1-9][0-9]*$/.test(raw)){ toast('请输入 1 至 3650 的整数天','err'); return; }
+        const days=Number(raw);
+        if(!Number.isSafeInteger(days)||days>3650){ toast('请输入 1 至 3650 的整数天','err'); return; }
+        try{
+          const r=await post('/api/delivery',{op:'export',days,fmt:'md'});
+          if(!r||r.ok!==true)throw Error('服务端未确认导出成功');
+          if(pre){ pre.classList.remove('hide'); pre.textContent='已导出 '+r.count+' 条 → '+r.path; }
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='cap'){
+        try{ const d=await api('/api/delivery?op=capacity'); const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent=`合计 ${d.total_mb} MB；磁盘可用 ${d.free_gb} GB\n`+d.dirs.map(x=>`  ${x.dir}  ${x.mb} MB  ${x.files} 文件`).join('\n');
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='retplan'){
+        try{ const d=await post('/api/delivery',{op:'retention_plan',days:90}); const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent=`90 天前的文件：${d.count} 个，${(d.bytes/1048576).toFixed(1)} MB（仅预览，未移动）`;
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='uponline'){
+        try{ const d=await post('/api/delivery',{op:'update_check'});
+          const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent=d.ok?`当前 v${d.current}；最新 v${d.manifest.version}；${d.newer?'有更新':'已是最新'}`+(d.notes?'\n更新说明：'+d.notes:''):`未启用/失败：${d.error||''}`;
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='pexp'){
+        try{ const prof=prompt('导出哪个档案？','public_a'); if(!prof) return;
+          const r=await post('/api/delivery',{op:'persona_export',profile:prof});
+          const pre=$('#actOut'); pre.classList.remove('hide'); pre.textContent='已导出 → '+r.path;
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='ind'){
+        try{ const d=await api('/api/delivery?op=industry_list');
+          const id=prompt('选择行业 id：\n'+d.items.map(x=>`${x.id}  ${x.name}（字段${x.fields}/知识${x.kb}）`).join('\n'));
+          if(!id) return; if(!confirm('应用行业模板会改商家称谓/字段/跟进并写入知识库，确定？')) return;
+          const r=await post('/api/delivery',{op:'industry_apply',id,confirm:'APPLY'});
+          toast(`已应用 ${r.name}：字段 ${r.fields}、跟进 ${r.followups}、知识 ${r.kb}`);
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='sys'){
+        try{ const d=await api('/api/delivery?op=system'); const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent=`CPU ${d.cpu_percent}% (${d.cpu_count}核)  内存 ${d.mem_used_percent}%  磁盘可用 ${d.disk_free_gb}GB\n进程：\n`+
+            (d.procs||[]).map(x=>`  pid=${x.pid} ${x.name} RSS=${x.rss_mb}MB threads=${x.threads}`).join('\n');
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='dbcheck'){
+        try{ const d=await api('/api/delivery?op=dbcheck'); const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent=`quick_check=${d.quick_check} integrity=${d.integrity} pages=${d.pages} freelist=${d.freelist} ${(d.bytes/1048576).toFixed(1)}MB`;
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='chist'){
+        try{ const d=await api('/api/delivery?op=config_history'); const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent='配置快照：\n'+d.items.map(x=>`  ${x.file}  ${x.size||x.bytes||0}B  ${x.time}`).join('\n');
+        }catch(e){ toast(e.message,'err'); } return;
+      }
+      if(a==='logs'){
+        try{ const d=await api('/api/logs?lines=200'); const pre=$('#actOut'); pre.classList.remove('hide');
+          pre.textContent=`== ${d.file} ==\n`+d.lines.join('\n'); }catch(e){ toast(e.message,'err'); }
+        return;
+      }
+      b.disabled=true; const pre=$('#actOut'); pre.classList.remove('hide'); pre.textContent='执行中…';
+      try{ const r=await post('/api/action',{name:a});
+        pre.textContent=(r.ok?'✅ ':'❌ ')+(r.detail||'')+'\n'+(r.tail||[]).join('\n');
+      }catch(e){ pre.textContent='❌ '+e.message; } finally{ b.disabled=false; }
+    });
+    const sp=$('#setPhrase');
+    if(sp) sp.onclick=async()=>{
+      const a=$('#p1').value,b=$('#p2').value,err=$('#pErr'); err.textContent='';
+      if(!a||a!==b){err.textContent='两次输入不一致或为空';return;}
+      /* v4.7.0：改执行词会让所有待确认任务作废（后端清空 pending），
+         旧版只校验两次输入一致、不提示后果，属高影响操作无二次确认。 */
+      if(!confirm('修改执行词会让所有「待确认」任务作废。确定继续？')) return;
+      try{ await post('/api/settings',{key:'confirm_phrase',value:a}); toast('已设置，请记牢'); render(); }
+      catch(e){ err.textContent=e.message; }
+    };
+    const lt=$('#llmTest');
+    if(lt) lt.onclick=async()=>{
+      const out=$('#llmOut'); out.textContent='测试中…'; lt.disabled=true;
+      try{ const r=await post('/api/llm/test',{});
+        out.textContent=`✅ ${r.ms}ms · ${r.reply||'ok'}`;
+      }catch(e){ out.textContent='❌ '+e.message; } finally{ lt.disabled=false; }
+    };
+    // 联系人编辑
+    let rows=(CT_DRAFT||JSON.parse(JSON.stringify(CT||[])));
+    CT_DRAFT=rows;   // ★ P2-05：编辑态不被 add/del 触发的重绘丢掉
+    const bind=()=>{
+      document.querySelectorAll('[data-ci]').forEach(el=>el.oninput=el.onchange=()=>{
+        const i=+el.dataset.ci; rows[i][el.dataset.k]=el.value; CT_DRAFT=rows;
+      });
+      document.querySelectorAll('[data-del]').forEach(el=>el.onclick=()=>{
+        if(!confirm('删除这个联系人？')) return;
+        rows.splice(+el.dataset.del,1); CT=rows; CT_DRAFT=rows; render();
+      });
+    };
+    bind();
+    const ca=$('#ctAdd'); if(ca) ca.onclick=()=>{
+      /* ★ v6.5.2（P1-01）：默认人格取模块级 PERS（vSettings 里赋过值），
+         取不到就留空由用户选，不再抛 pers is not defined。 */
+      const _def=((PERS||{}).default)||'';
+      rows.push({wxid:'',name:'',mode:'chat_only',relation:'friend',profile:_def});
+      CT=rows; CT_DRAFT=rows; render();
+    };
+    const cs=$('#ctSave'); if(cs) cs.onclick=async()=>{
+      /* v4.7.0：这是覆盖式保存（整份 contacts 替换），旧版无二次确认。 */
+      if(!confirm(`覆盖保存 ${rows.length} 个联系人？会替换现有列表，重启后生效。`)) return;
+      try{ await post('/api/contacts',{contacts:rows}); CT_DRAFT=null; toast('联系人已保存，重启后生效'); showRestartBanner(); }
+      catch(e){ $('#ctErr').textContent=e.message; }
+    };
+  }
+}
+
+/* ---------------- 顶部快捷 ---------------- */
+$('#bPause').onclick=async()=>{ if(!S) return; if(!confirm(S.paused?'恢复回复？':'暂停回复？')) return;
+  try{ await post('/api/settings',{key:'paused',value:!S.paused}); render(); }catch(e){ toast(e.message,'err'); } };
+$('#bPro').onclick=async()=>{ if(!S) return;
+  /* v4.7.0：与「暂停」「干跑」统一二次确认，避免误触开启主动消息打扰联系人。 */
+  if(!confirm(S.proactive.enabled?'关闭主动聊天？':'开启主动聊天？')) return;
+  try{ await post('/api/settings',{key:'proactive',value:!S.proactive.enabled}); render(); }catch(e){ toast(e.message,'err'); } };
+$('#bDry').onclick=async()=>{ if(!S) return;
+  if(!confirm(S.sender.dry_run?'关闭干跑模式，恢复真实发送？':'开启干跑模式？开启后所有回复只记录、不发送。')) return;
+  try{ await post('/api/settings',{key:'dry_run',value:!S.sender.dry_run}); render(); }catch(e){ toast(e.message,'err'); } };
+
+$('#loginBtn').onclick=async()=>{
+  try{ const d=await api('/api/session',{method:'POST',body:JSON.stringify({code:$('#code').value.trim()})});
+    csrf=d.csrf; $('#login').classList.add('hide'); render(); }catch(e){ $('#loginErr').textContent=e.message; }
+};
+$('#code').addEventListener('keydown',e=>{if(e.key==='Enter')$('#loginBtn').click();});
+
+startShell();
+(async()=>{
+  try{ const d=await api('/api/session'); csrf=d.csrf; $('#login').classList.add('hide'); }catch(e){}
+  render();
+  /* ★ v4.0.4：自动刷新只在"没有输入焦点"时执行——原实现每 10 秒重建整页 DOM，
+     正在填的提醒内容/配置项会被静默清空。 */
+  setInterval(()=>{
+    if(document.hidden || activePage.key!=='dashboard' || draftTouched) return;
+    const a=document.activeElement;
+    if(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+    render();
+  },15000);
+})();
+</script>
+</body>
+</html>

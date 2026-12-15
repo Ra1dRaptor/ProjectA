@@ -1,0 +1,3 @@
+ProjectA
+version = 6.9.28
+build   = 2026-12-16

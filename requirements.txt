@@ -1,0 +1,11 @@
+# 说明：本文件只列 **音视频增强** 依赖（语音转写 / 声音事件 / 视频取帧）。
+# 核心依赖（uiautomation / pywin32 / pyyaml / openpyxl / pypdf / opencv 等）
+# 由 `python install.py` 自动安装，无需手动执行本文件。
+# 只想补音视频能力时：双击 `安装音视频依赖.bat`，或 pip install -r requirements.txt
+faster-whisper>=1.2
+onnxruntime>=1.18
+imageio-ffmpeg>=0.5
+pillow>=10
+
+# v4.6.2：链接正文浏览器补抓（使用本机 Edge，不下载 Chromium）
+playwright>=1.40

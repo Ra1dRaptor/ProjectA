@@ -1,0 +1,59 @@
+# Secrets and personal local configuration (never commit)
+config.secret.yaml
+config.override.yaml
+config.*.yaml
+!config.yaml
+private/
+.cbconfig/
+.workbuddy/
+.protocol-state/
+*.pem
+*.key
+*.pfx
+
+# Runtime data, logs, backups and attachments
+data/*
+!data/.keep
+logs/*
+!logs/.keep
+backup/
+inbox/*
+!inbox/.keep
+outbox/*
+!outbox/.keep
+archive/*
+!archive/.keep
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.tmp
+*.bak
+
+# Python / tooling caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local build / release outputs
+dist/
+delivery/
+/build/
+*.spec
+*.zip
+*.zip.sha256
+*.7z
+*.tar.gz
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp

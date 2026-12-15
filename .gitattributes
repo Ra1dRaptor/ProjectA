@@ -1,0 +1,5 @@
+# 保持公开源码与发行包资产按原字节检出，避免跨平台换行转换破坏确定性构建与资产基线。
+* -text
+*.exe binary
+*.onnx binary
+*.png binary

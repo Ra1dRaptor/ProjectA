@@ -1,0 +1,279 @@
+homestay:
+  name: 民宿/客栈
+  titles:
+    guest: 客人
+    owner: 老板
+    staff: 管家
+  fields:
+  - key: room
+    label: 房号
+    question: 您住哪个房间？
+  - key: checkin
+    label: 入住
+    question: 哪天入住？
+  - key: checkout
+    label: 退房
+    question: 哪天退房？
+  - key: guests
+    label: 人数
+    question: 一共几位？
+  kb:
+  - title: 入住与退房时间
+    content: 入住 14:00 后，退房 12:00 前；早到可寄存行李，晚退按半天房费。
+    tags: 入住,退房
+  - title: 早餐
+    content: 含双早，7:30–9:30 在一楼餐厅；儿童 1.2 米以下免费。
+    tags: 早餐
+  - title: 停车
+    content: 院内有 6 个免费车位，先到先停；大巴需提前一天说。
+    tags: 停车
+  - title: 宠物
+    content: 可带小型犬，需自带笼子，清洁费 50 元/晚。
+    tags: 宠物
+  followups:
+  - field: checkin
+    offset_days: -1
+    template: '{姓名}您好，明天入住，大概几点到？需要给您留车位吗？'
+  - field: checkout
+    offset_days: 1
+    template: '{姓名}您好，住得还习惯吗？有什么需要随时说。'
+law:
+  name: 律所/法律咨询
+  titles:
+    guest: 当事人
+    owner: 律师
+    staff: 助理
+  fields:
+  - key: case_no
+    label: 案号
+    question: 案号是多少？
+  - key: court
+    label: 法院
+    question: 在哪个法院？
+  - key: hearing
+    label: 开庭
+    question: 哪天开庭？
+  - key: opposing
+    label: 对方
+    question: 对方是谁？
+  kb:
+  - title: 首次咨询准备
+    content: 请带身份证、合同/借条/聊天记录原件、对方身份信息；线上咨询先发照片。
+    tags: 咨询,材料
+  - title: 收费方式
+    content: 咨询按小时计费；代理费分阶段收，签合同前不承诺结果。
+    tags: 收费
+  - title: 保密
+    content: 所有材料仅用于本案，未经同意不向第三方披露。
+    tags: 保密
+  followups:
+  - field: hearing
+    offset_days: -3
+    template: '{姓名}您好，离开庭还有 3 天，证据原件和证人联系好了吗？'
+  - field: hearing
+    offset_days: 1
+    template: '{姓名}您好，昨天开庭情况怎么样？把庭审记录发我看看。'
+dental:
+  name: 口腔/牙科
+  titles:
+    guest: 患者
+    owner: 院长
+    staff: 前台
+  fields:
+  - key: tooth
+    label: 牙位
+    question: 是哪颗牙不舒服？
+  - key: treatment
+    label: 项目
+    question: 想做什么项目？
+  - key: next_visit
+    label: 复诊
+    question: 下次什么时候来？
+  kb:
+  - title: 初诊流程
+    content: 挂号→拍片→医生检查→出方案→确认后治疗；拍片约 10 分钟。
+    tags: 初诊
+  - title: 种植术后
+    content: 24 小时内不刷牙不漱口，不吃过热食物，按医嘱吃消炎药，出血不止随时联系。
+    tags: 种植,术后
+  - title: 医保
+    content: 部分治疗项目可刷医保，种植/正畸属自费，具体以窗口为准。
+    tags: 医保
+  followups:
+  - field: next_visit
+    offset_days: -1
+    template: '{姓名}您好，明天复诊，记得带病历和片子。'
+  - field: next_visit
+    offset_days: 1
+    template: '{姓名}您好，昨天治疗后还疼吗？有肿胀随时说。'
+education:
+  name: 教培/课程
+  titles:
+    guest: 家长
+    owner: 校长
+    staff: 课程顾问
+  fields:
+  - key: course
+    label: 课程
+    question: 报的什么课？
+  - key: level
+    label: 阶段
+    question: 现在什么水平？
+  - key: next_class
+    label: 下次课
+    question: 下次什么时候上课？
+  kb:
+  - title: 试听
+    content: 可免费试听一节，需提前一天预约；试听当天报名有优惠。
+    tags: 试听
+  - title: 请假补课
+    content: 提前 4 小时请假可安排补课；无故缺席不补。
+    tags: 请假,补课
+  - title: 退费
+    content: 开课前全额退；开课后按已上课时扣费，剩余部分 7 个工作日退。
+    tags: 退费
+  followups:
+  - field: next_class
+    offset_days: -1
+    template: '{姓名}家长您好，明天有课，记得带教材。'
+  - field: next_class
+    offset_days: 1
+    template: '{姓名}家长您好，昨天的课孩子跟得上吗？作业有不会的可以发我。'
+auto_repair:
+  name: 汽修/保养
+  titles:
+    guest: 车主
+    owner: 老板
+    staff: 服务顾问
+  fields:
+  - key: plate
+    label: 车牌
+    question: 车牌号多少？
+  - key: model
+    label: 车型
+    question: 什么车？
+  - key: service
+    label: 项目
+    question: 做什么项目？
+  - key: pickup
+    label: 取车
+    question: 哪天来取车？
+  kb:
+  - title: 保养周期
+    content: 矿物油 5000 公里/半年，全合成 8000–10000 公里/一年，以先到为准。
+    tags: 保养
+  - title: 取车
+    content: 完工后电话通知；超过 3 天未取按 20 元/天收停车费。
+    tags: 取车
+  - title: 质保
+    content: 维修项目质保 6 个月/1 万公里，易损件不保。
+    tags: 质保
+  followups:
+  - field: pickup
+    offset_days: -1
+    template: '{姓名}您好，车明天能好，大概下午 3 点来取？'
+  - field: pickup
+    offset_days: 1
+    template: '{姓名}您好，车开着还顺吗？有问题随时回来。'
+pet_clinic:
+  name: 宠物医院
+  titles:
+    guest: 宠主
+    owner: 院长
+    staff: 前台
+  fields:
+  - key: pet_name
+    label: 宠物名
+    question: 宝贝叫什么？
+  - key: species
+    label: 品种
+    question: 什么品种？
+  - key: vaccine
+    label: 疫苗
+    question: 疫苗打了吗？
+  - key: next_visit
+    label: 复诊
+    question: 下次什么时候来？
+  kb:
+  - title: 疫苗
+    content: 幼犬/猫 6–8 周首针，间隔 3–4 周一针，共 3 针；之后每年加强。
+    tags: 疫苗
+  - title: 绝育
+    content: 术前禁食 8 小时禁水 2 小时；术后戴伊丽莎白圈 7–10 天。
+    tags: 绝育
+  - title: 急诊
+    content: 呼吸困难、抽搐、误食、大出血立即来院，先电话说一声。
+    tags: 急诊
+  followups:
+  - field: next_visit
+    offset_days: -1
+    template: '{姓名}您好，明天带{pet_name}复诊，记得空腹。'
+  - field: next_visit
+    offset_days: 1
+    template: '{姓名}您好，{pet_name}今天精神怎么样？有呕吐随时说。'
+restaurant:
+  name: 餐饮/门店
+  titles:
+    guest: 客人
+    owner: 老板
+    staff: 店长
+  fields:
+  - key: table
+    label: 桌号
+    question: 坐哪桌？
+  - key: party_size
+    label: 人数
+    question: 一共几位？
+  - key: reserved_at
+    label: 预订
+    question: 几点到？
+  kb:
+  - title: 营业时间
+    content: 11:00–14:00，17:00–21:30；周末不休。
+    tags: 营业
+  - title: 预订
+    content: 6 人以上可订包间，需付 100 元定金，到店抵扣。
+    tags: 预订
+  - title: 忌口
+    content: 可做不辣/少盐/免葱蒜；严重过敏请提前说。
+    tags: 忌口
+  followups:
+  - field: reserved_at
+    offset_days: -1
+    template: '{姓名}您好，明天{reserved_at}的位子给您留着，大概几位到？'
+  - field: reserved_at
+    offset_days: 1
+    template: '{姓名}您好，昨天吃得还满意吗？下次来提前说，给您留靠窗的。'
+beauty:
+  name: 美业/美容美发
+  titles:
+    guest: 客人
+    owner: 店长
+    staff: 顾问
+  fields:
+  - key: service
+    label: 项目
+    question: 想做什么项目？
+  - key: stylist
+    label: 技师
+    question: 有指定的老师吗？
+  - key: next_visit
+    label: 下次
+    question: 下次什么时候来？
+  kb:
+  - title: 预约
+    content: 建议提前 1–2 天预约；迟到 15 分钟自动顺延到下一位。
+    tags: 预约
+  - title: 染烫后
+    content: 48 小时内不洗头，用护色洗发水；一周内不做高温造型。
+    tags: 染烫,护理
+  - title: 退改
+    content: 项目未开始可全额退；已开始按进度扣费。
+    tags: 退改
+  followups:
+  - field: next_visit
+    offset_days: -1
+    template: '{姓名}您好，明天{service}，还是原来的老师给您做？'
+  - field: next_visit
+    offset_days: 2
+    template: '{姓名}您好，上次做完还满意吗？头发/皮肤有什么不舒服随时说。'

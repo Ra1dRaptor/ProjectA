@@ -1,0 +1,20 @@
+# ProjectA 核心依赖（离线包也按这份下载）
+# ★ F-049：已安装依赖锁定到本机实测版本；未安装项保留下限，不编造版本。
+# wechatauto-replica 需要 --no-deps 安装，见 install.py
+wechatauto-replica
+pywin32==312
+pyperclip==1.11.0
+Pillow==13.0.0
+psutil==7.2.2
+colorama==0.4.6
+cryptography==50.0.2
+opencv-python>=4.8
+pyautogui>=0.9.54
+zstandard==0.25.0
+pyyaml==6.0.3
+openpyxl==3.1.5
+python-pptx==1.0.2
+xlrd==2.0.2
+pypdf==6.21.4
+uiautomation>=2.0.18
+comtypes>=1.2.1

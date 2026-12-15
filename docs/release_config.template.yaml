@@ -1,0 +1,98 @@
+# 发行默认值：真实凭据和接收对象在目标机器配置，不进入本文件。
+wechat:
+  uia_settle_seconds: 120   # 微信启动静默窗口（秒），避免热激活撞完整性自检
+  send_channel: keymouse    # 公开默认：纯键鼠通道；空值/未知值同样按 keymouse fail closed
+  allow_memory_write: false # 禁止写微信进程内存；UIA 旧通道需显式授权
+  target_wxid: ""
+  target_display: ""
+  send_name: ""
+  self_wxid: ""
+  contacts: []
+  groups:
+    enabled: false
+    require_mention: true
+    mode: chat_only
+    allow: []
+reader:
+  engine: replica
+research:
+  enabled: false
+  browser_fetch: false
+  browser_channel: msedge
+sender:
+  dry_run: true
+storage:
+  db_path: data/bridge.db
+llm:
+  base_url: ""
+  model: ""
+  api_key: ""
+security:
+  confirm_phrase: ""
+agent:
+  enabled: false
+  selected: workbuddy
+persona:
+  pack: public
+  # 第五次审核 P0-04：发行包必须显式声明引擎，否则缺省走 legacy，
+  # 而控制台按 v3 显示，首跑体验与实际路由不一致。
+  engine: "v4"
+  input_dir: persona/input
+  build_dir: ""
+  default_profile: public_a
+  default_relation: friend
+  profiles:
+    public_a:
+      label: "普通人类少女"
+      input_dir: persona/profiles/public_a
+      build_dir: persona/profiles/public_a/build
+      status: public
+    public_b:
+      label: "林澈（虚构书店店员）"
+      input_dir: persona/profiles/public_b
+      build_dir: persona/profiles/public_b/build
+      status: public
+  bindings:
+    default: public_a
+v4:
+  enabled: true
+  memory_mode: full
+  chat_memory_chars: 80000
+  chat_full_max_chars: 80000
+  chat_compact_max_chars: 12000
+  persona_history_max_chars: 120000
+  include_private_archive: false
+  judge_enabled: true
+  judge_modes: [roleplay]
+  shadow_enabled: false
+proactive:
+  enabled: false
+  topic_tags: [工作, 睡眠, 吃饭, 天气, 周末, 运动]
+  topic_blocklist: []
+weather:
+  enabled: false
+  city: ""
+business:
+  enabled: true
+  owner_name: ""
+  default_scope: ""
+  hours: ""
+  field_labels: {}
+  intake:
+    fields: []
+  followups: []
+  role:
+    enabled: true
+    shop_name: ""
+    staff_title: ""
+alerts:
+  webhook_url: ""
+update:
+  enabled: false
+  manifest_url: ""
+  public_key: ""
+
+privacy:
+  doc_version: "2026-12-16"
+  consent_version: ""
+  consent_at: 0

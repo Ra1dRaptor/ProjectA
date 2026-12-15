@@ -1,0 +1,96 @@
+# ============================================================
+# ProjectA · 语料导入配置模板
+# ------------------------------------------------------------
+# 用途：把真人聊天记录导入，自动提炼出「这个人说话的样子」，
+#       产出 style_profile（风格画像）+ examples_auto（真实示例）。
+#
+# 用法：
+#   1. 把本文件复制为 persona/corpus_import.yaml
+#   2. 按下面注释填好来源与开关
+#   3. 运行：python tools\import_corpus.py
+#   4. 查看产出，人工复核后决定是否写入 persona.yaml
+#
+# ⚠️ 原则：导入过程**只提炼特征，不上传原文**。
+#    原始聊天记录始终留在本机。只有"风格统计量"会被算出来。
+# ============================================================
+
+corpus:
+  # ---------- 来源 ----------
+  # 可填多个来源，会合并分析
+  sources:
+    # 方式一：本系统自己的归档（由 tools/export_archive.py 产出）
+    - type: "archive"
+      path: "archive"                 # 目录，会读取其中所有 .md / .html
+      # 也可以指定单个文件：
+      # path: "archive/<chat>_20261016_2230.md"
+
+    # 方式二：微信导出的聊天记录（txt / csv）
+    # - type: "wechat_export"
+    #   path: "D:\\chat_export\\聊天记录.txt"
+    #   format: "txt"                 # txt | csv
+    #   # 微信 txt 常见格式：每行 "昵称 时间" 或 "昵称: 内容"
+    #   # 若格式特殊，用下面的 line_pattern 指定正则（含两个捕获组：说话人、内容）
+    #   line_pattern: "^(\\S+)\\s+\\d{4}-\\d{2}-\\d{2}.*?\\n?(.*)$"
+
+    # 方式三：手工整理的对话文本（最省事，也最可控）
+    # - type: "plain"
+    #   path: "persona/my_dialogue.txt"
+    #   # 每行格式：  A: 内容     或      B: 内容
+    #   # A = 要还原的那个人的话；B = 对方的话
+    #   speaker_a: "A"
+
+  # ---------- 筛选 ----------
+  filter:
+    # 只分析这个人的发言。
+    #   · archive 来源：说话人固定是「对方 / 我」，填「对方」或「我」；
+    #     填其它值会被自动回落为「对方」
+    #   · plain / wechat_export 来源：填该说话人的标识（如 "A"、微信昵称）
+    target_speaker: "对方"
+    date_from: ""                     # 例 "2025-01-01"，留空不限
+    date_to: ""                       # 例 "2026-10-01"，留空不限
+    min_message_length: 1             # 少于此字符数的消息跳过（过滤"嗯""哦"）
+    max_messages: 20000               # 分析上限，防止超长语料拖慢
+    exclude_keywords:                 # 含这些词的消息跳过（噪声过滤）
+      - "http"
+      - "[图片]"
+      - "[表情]"
+      - "[文件]"
+
+  # ---------- 提炼维度（可只开一部分）----------
+  extract:
+    syntax: true          # 句法：平均句长、句长方差、连发条数
+    punctuation: true     # 标点：句号/感叹号/省略号/问号使用率
+    vocabulary: true      # 词汇：高频词、口头禅（2-4 gram）
+    symbols: true         # 符号：emoji/颜文字使用率与偏好集合
+    rhythm: true          # 节奏：回复延迟分布、主动发起比例
+    time_pattern: true    # 时段：活跃小时分布
+    emotion: true         # 情绪：极性分布、强度用词比例
+    interaction: true     # 互动：称呼方式、疑问句收尾比例
+
+  # 口头禅提取参数
+  catchphrase:
+    min_occurrences: 3    # 至少出现几次才算口头禅
+    ngram_range: [2, 4]   # n-gram 长度范围
+    top_n: 15             # 最多取前 N 个
+
+  # 示例对自动挑选参数
+  examples:
+    enabled: true
+    count: 50             # 产出多少组示例（建议 40-60）
+    min_turns: 2          # 每组至少几轮
+    max_turns: 6          # 每组最多几轮
+    strategy: "representative"   # representative=代表性优先 | random=随机 | longest=长对话优先
+    # 挑选标准：优先选能体现风格特征（口头禅/标点习惯/情绪表达）的片段
+
+output:
+  dir: "persona"
+  style_profile: "persona/style_profile.yaml"      # 量化风格画像
+  examples_auto: "persona/examples_auto.yaml"      # 自动挑选的真实示例
+  report: "persona/corpus_import_report.md"        # 人可读的分析报告
+  suggest_persona: true     # 是否额外产出 persona.yaml 的补全建议（不自动写入）
+
+safety:
+  # ⚠️ 隐私：语料**不出本机**。若开启 llm_assist，只会把"已提取的统计特征"
+  #    （不是原文）发给模型做措辞润色。
+  llm_assist: false
+  keep_raw_index: false     # 是否在报告中保留原文片段索引（默认否，仅存统计量）

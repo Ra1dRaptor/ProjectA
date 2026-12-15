@@ -1,0 +1,10 @@
+audience:
+- id: default
+  type: dm
+  address: 你
+  self_address: 我
+  relation_preset: acquaintance
+  register: casual
+  length_bias: -1
+  memory_level: public
+  topics_closed: []
