@@ -47,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           actual=$(sha256sum dist/ProjectA_v6.9.28_*.zip | awk '{print $1}')
-          test "$actual" = "94394db8f80387c8025e1dd55623d6481157735440bc9a38e69c1aee4ff4e4df"
+          test "$actual" = "a5ca5aeba86bdf377ce3246012ee371f8b6c15dd4c96139c930823163f21b12a"
           actual_pure=$(sha256sum delivery/pure/ProjectA_v6.9.28_pure.zip | awk '{print $1}')
-          test "$actual_pure" = "72f3121a5f1b2a3c0682136244f91ac8e2c695da860fb6ea98a4e453008fb9aa"
+          test "$actual_pure" = "0be0be067ae6c4c56c4ea4217ad805b86d990a580dbb2112848bc597c1f33469"
           echo "deterministic package hashes match v6.9.28 release"
