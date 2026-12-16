@@ -735,7 +735,7 @@ def verify_account_binding(sender) -> dict:
             return {"ok": True, "binding_check": "reader",
                     "wxid": ident.get("wxid"), "source": ident.get("source")}
         if not ident:
-            # 区分换号/不一致与读不到账号：reader 自报账号或 self_info 明确不同
+            
             rid = str(getattr(reader, "self_wxid", "") or "").strip()
             raw = None
             try:
@@ -970,7 +970,8 @@ def deliver(sender, who: str, text: str, *, chat_id: str = "") -> dict:
     if not _tv.get("ok") or (_tv.get("wxid") and str(_tv.get("wxid")) != _cid_eff):
         _tc = str(_tv.get("target_check") or "target_unverified")
         _audit_check(sender, "send_target_identity_blocked",
-                     f"{target[:24]} target_check={_tc} {(_tv.get('reason') or '')[:80]}")
+                     f"{target[:24]} target_check={_tc} {(_tv.get('reason') or '')[:80]}"
+                     + (f" seen={str(_tv.get('observed') or '')[:60]}" if _tv.get("observed") else ""))
         LOG.warning("⛔ 当前会话身份未确认（%s）→ 不点击不粘贴不提交", _tc)
         return _presubmit_review(_tc, str(_tv.get("reason") or ""))
     _tgt = "ok"

@@ -68,7 +68,11 @@ _AVAIL: bool | None = None
 _AVAIL_LOCK = threading.Lock()
 _TIMEOUT = 20.0
 
-_PUNCT = re.compile(r"[\s\u3000，。！？、,.!?~～…·:：;；'\"“”‘’()（）\[\]【】<>《》\-—_/\\|]+")
+# OCR 常把标题里的竖线分隔符读成全角/制表竖线（｜│┃丨︱¦‖），归一化一并去除；
+# R12：联系人名含分隔符时，l/I/1 夹在两个汉字之间也只是竖线误读（见 matches）。
+_PUNCT = re.compile(r"[\s\u3000，。！？、,.!?~～…·:：;；'\"“”‘’()（）\[\]【】<>《》\-—_/\\|｜│┃丨︱¦‖]+")
+_TITLE_BAR = re.compile(r"[|｜│┃丨︱¦‖]")
+_CONFUSABLE_BAR = re.compile(r"(?<=[\u4e00-\u9fff])\s*[lI1]\s*(?=[\u4e00-\u9fff])")
 
 
 def available(force: bool = False) -> bool:
@@ -173,8 +177,11 @@ def matches(target: str, ocr_text: str, *, allow_member_count: bool = False) -> 
     t = norm(target)
     if not t:
         return False
+    t_has_bar = bool(_TITLE_BAR.search(str(target or "")))
     for raw in str(ocr_text or "").splitlines():
         if norm(raw) == t:
+            return True
+        if t_has_bar and norm(_CONFUSABLE_BAR.sub("", str(raw))) == t:
             return True
         if allow_member_count and _group_title_line(target, raw):
             return True
