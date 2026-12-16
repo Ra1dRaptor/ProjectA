@@ -423,7 +423,9 @@ def verify_visible_target(sender, who: str, chat_id: str, hwnd: int = 0, *,
     expected = auth["expected_title"]
     try:
         raw = (ocr_capture(hwnd) if ocr_capture is not None
-               else _ocr.visible_title_result(hwnd, top_px=64, pane_left=pane_left))
+               else _ocr.visible_title_result(hwnd, top_px=64, pane_left=pane_left,
+                                           expect=expected,
+                                           allow_member_count=bool(auth.get("is_group"))))
         if not isinstance(raw, dict):
             return {"ok": False, "target_check": "confidence_missing",
                     "reason": "target_identity:unproven_quality", "expected_title": expected,

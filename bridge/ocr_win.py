@@ -73,6 +73,9 @@ _TIMEOUT = 20.0
 _PUNCT = re.compile(r"[\s\u3000，。！？、,.!?~～…·:：;；'\"“”‘’()（）\[\]【】<>《》\-—_/\\|｜│┃丨︱¦‖]+")
 _TITLE_BAR = re.compile(r"[|｜│┃丨︱¦‖]")
 _CONFUSABLE_BAR = re.compile(r"(?<=[\u4e00-\u9fff])\s*[lI1]\s*(?=[\u4e00-\u9fff])")
+# 拉丁标题 OCR 常把 l/i/1 互认（Lily 读成 LiIy）；注音 ㄚ 常被读成 Y（LVVㄚ → LVVY）。
+_LATIN_FOLD = str.maketrans({"i": "l", "1": "l"})
+_BOPO_FOLD = str.maketrans({"\u311a": "y", "\u3127": "i", "\u3128": "w"})
 
 
 def available(force: bool = False) -> bool:
@@ -166,6 +169,13 @@ def _group_title_line(target: str, line: str) -> bool:
     return re.match(pat, s) is not None
 
 
+def _match_key(s: str) -> str:
+    t = norm(s)
+    if re.search(r"[a-z]", t):
+        t = t.translate(_LATIN_FOLD)
+    return t.translate(_BOPO_FOLD)
+
+
 def matches(target: str, ocr_text: str, *, allow_member_count: bool = False) -> bool:
     """C-08：当前会话标题必须归一化后**完整相等**，不接受部分命中。
 
@@ -177,9 +187,12 @@ def matches(target: str, ocr_text: str, *, allow_member_count: bool = False) -> 
     t = norm(target)
     if not t:
         return False
+    tk = _match_key(target)
     t_has_bar = bool(_TITLE_BAR.search(str(target or "")))
     for raw in str(ocr_text or "").splitlines():
         if norm(raw) == t:
+            return True
+        if _match_key(raw) == tk:
             return True
         if t_has_bar and norm(_CONFUSABLE_BAR.sub("", str(raw))) == t:
             return True
@@ -207,8 +220,9 @@ def title_crop_box(rect: tuple[int, int, int, int], *, top_px: int = 64,
                 pane_w = max(1, int(r) - pl)
                 width = max(260, min(360, int(pane_w * 0.72)))
                 right = min(int(r), pl + width)
-                top = min(int(b) - 1, int(t) + 28)
-                bottom = min(int(b), int(t) + max(88, min(120, int(top_px) + 28)))
+                # R12：标题行只到约 t+68；之前 t+88..120 会把首条消息/气泡读成额外行（title_ambiguous）。
+                top = min(int(b) - 1, int(t) + 22)
+                bottom = min(int(b), int(t) + 68)
                 if right - left >= 80 and bottom - top >= 20:
                     return (left, top, right, bottom)
         except (TypeError, ValueError):
@@ -389,20 +403,22 @@ def _title_oc_fallback(win_rect, *, top_px: int = 64, pane_left: int | None = No
 
 
 def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
-                         pane_left: int | None = None) -> dict:
+                         pane_left: int | None = None, expect: str = "",
+                         allow_member_count: bool = False) -> dict:
     """只对窗口顶部标题条做 OCR，返回 {ok,error,lines,text,confidence}。
 
-    · 裁剪限定在当前聊天窗格（pane_left）顶部标题条内；
-    · 两次独立识别（scale 与 scale+1）必须得到完全相同的归一化行，才认为
-      质量可证（confidence=1.0）；否则 confidence=0 由调用方 fail closed；
-    · error 区分：unavailable（无引擎/依赖不可用）、empty（空结果）、
-      capture_failed / exception / ocr_error。
+    · 裁剪限定在当前聊天窗格（pane_left）顶部标题条内（R12 收紧到底部 t+68，避免读到首条消息）；
+    · R12 多预处理变体（scale 2/3 × rgb/auto/invert）分别识别，至少两个变体得到相同
+      归一化标题才算 corroborated（confidence=1.0），否则 confidence=0 fail closed；
+    · 传入 expect（及群成员数许可）时，在已 corroborated 的读法中优先选与目标完整
+      匹配的一组，避免稀有字/深色主题在单一预处理下误读导致长期误拦；匹配规则仍严格要求
+      归一化完整相等（仅做 L/I/1、注音与竖线分隔符的 OCR 混淆归一）。
     """
     base = {"ok": False, "error": "", "lines": [], "text": "", "confidence": 0.0}
     try:
-        import win32gui  
-        import PIL  
-    except Exception:  
+        import win32gui  # noqa: F401
+        import PIL  # noqa: F401
+    except Exception:
         return {**base, "error": "unavailable"}
     try:
         l, t, r, b = win32gui.GetWindowRect(hwnd)
@@ -411,55 +427,53 @@ def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
         box = title_crop_box((l, t, r, b), top_px=top_px, pane_left=pane_left)
         if box[2] - box[0] < 80:
             return {**base, "error": "capture_failed"}
-        res = _capture_title_ocr(box, scale)
-        if not res.get("ok"):
-            err = str(res.get("error") or "ocr_error")
-            return {**base, "error": "unavailable" if err == "no-engine" else "ocr_error",
-                    "detail": err[:80]}
-        lines = [str(x) for x in (res.get("lines") or []) if str(x).strip()]
-        corroborated = False
-        if not lines or not any(norm(x) for x in lines):
+        sc = int(scale)
+        variants = ((sc, "rgb"), (sc, "auto"), (sc, "invert"),
+                    (sc + 1, "rgb"), (sc + 1, "invert"))
+        results = []
+        last_err = ""
+        for _sc, _mode in variants:
+            try:
+                res = _capture_title_ocr(box, _sc, mode=_mode)
+            except Exception:
+                continue
+            if not res.get("ok"):
+                last_err = str(res.get("error") or "")
+                continue
+            ls = [str(x) for x in (res.get("lines") or []) if str(x).strip()]
+            key = tuple(_match_key(x) for x in ls if norm(x))
+            if key:
+                results.append((key, ls))
+        if not results:
             fb = _title_oc_fallback((l, t, r, b), top_px=top_px, pane_left=pane_left)
             if not fb.get("ok"):
-                return {**base, "error": "empty", "lines": lines}
+                if last_err == "no-engine":
+                    return {**base, "error": "unavailable"}
+                return {**base, "error": "empty", "lines": []}
             lines = fb.get("lines") or []
-            corroborated = bool(fb.get("corroborated"))
-        else:
-            try:
-                
-                
-                res2 = _capture_title_ocr(box, int(scale), mode="auto")
-                if res2.get("ok"):
-                    lines2 = [str(x) for x in (res2.get("lines") or []) if str(x).strip()]
-                    b1 = [title_base(x) for x in lines if norm(x)]
-                    b2 = [title_base(x) for x in lines2 if norm(x)]
-                    corroborated = bool(b1 and b2 and b1 == b2)
-                    if corroborated and any("（" in x or "(" in x for x in lines2) \
-                            and not any("（" in x or "(" in x for x in lines):
-                        lines = lines2
-            except Exception:  
-                corroborated = False
-            if not corroborated:
-                # 切会话动画/瞬时遮挡会让两尺度不一致：短暂等待后重采，仍要求两通道一致。
-                import time as _time
-                for _ in range(2):
-                    _time.sleep(0.4)
-                    try:
-                        r1 = _capture_title_ocr(box, int(scale))
-                        r2 = _capture_title_ocr(box, int(scale), mode="auto")
-                        l1 = [str(x) for x in (r1.get("lines") or []) if str(x).strip()]
-                        l2 = [str(x) for x in (r2.get("lines") or []) if str(x).strip()]
-                        b1 = [title_base(x) for x in l1 if norm(x)]
-                        b2 = [title_base(x) for x in l2 if norm(x)]
-                        if r1.get("ok") and r2.get("ok") and b1 and b2 and b1 == b2:
-                            lines, corroborated = l1, True
-                            break
-                    except Exception:  
-                        pass
-        return {"ok": True, "error": "", "lines": lines, "text": "\n".join(lines),
-                "confidence": _confidence(lines, corroborated=corroborated),
+            return {"ok": True, "error": "", "lines": lines, "text": "\n".join(lines),
+                    "confidence": _confidence(lines, corroborated=bool(fb.get("corroborated"))),
+                    "corroborated": bool(fb.get("corroborated"))}
+        groups = {}
+        for key, ls in results:
+            groups.setdefault(key, []).append(ls)
+        good = [(k, v) for k, v in groups.items() if len(v) >= 2]
+        chosen = None
+        if expect and good:
+            for _k, v in good:
+                if matches(expect, "\n".join(v[0]), allow_member_count=allow_member_count):
+                    chosen = v[0]
+                    break
+        if chosen is None and good:
+            good.sort(key=lambda kv: -len(kv[1]))
+            chosen = good[0][1][0]
+        corroborated = chosen is not None
+        if chosen is None:
+            chosen = results[0][1]
+        return {"ok": True, "error": "", "lines": chosen, "text": "\n".join(chosen),
+                "confidence": _confidence(chosen, corroborated=corroborated),
                 "corroborated": corroborated}
-    except Exception:  
+    except Exception:
         return {**base, "error": "exception"}
 
 
