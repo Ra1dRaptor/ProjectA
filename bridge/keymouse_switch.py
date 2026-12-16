@@ -19,6 +19,9 @@ from __future__ import annotations
 import logging
 import time
 
+# 测试会 patch 模块级 time（deliver 流模拟 sleep/clock）；辅助函数的真实时间用别名。
+_REAL_TIME = time
+
 LOG = logging.getLogger("keymouse")
 
 
@@ -352,6 +355,248 @@ def authorized_contacts(sender) -> list[dict]:
     return entries
 
 
+# ---- R14（CO-R13-001）：OCR 容错候选必须绑定唯一实际联系人 ----
+import hashlib as _hashlib
+import json as _json
+import threading as _threading
+
+_OCR_IDENT_CACHE: dict = {}
+_OCR_IDENT_LOCK = _threading.Lock()
+_OCR_IDENT_TTL = 120.0
+
+
+def clear_ocr_identity_cache() -> None:
+    with _OCR_IDENT_LOCK:
+        _OCR_IDENT_CACHE.clear()
+
+
+def _entries_fingerprint(entries) -> str:
+    try:
+        raw = _json.dumps(entries, sort_keys=True, ensure_ascii=False)
+        return _hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    except Exception:
+        return ""
+
+
+def _name_collision(a: str, b: str) -> bool:
+    """两个显示名是否可能被同一 OCR 读数混淆（任一方向容错匹配成立即算）。"""
+    from bridge import ocr_win as _ocr
+    if not _ocr.norm(a) or not _ocr.norm(b):
+        return False
+    try:
+        return bool(_ocr.matches(a, b) or _ocr.matches(b, a))
+    except Exception:
+        return True
+
+
+def _ocr_variant_terms(name: str, limit: int = 24) -> list[str]:
+    """从候选名派生有限的混淆搜索词（竖线变体 + 词内 l/i/1 与注音 ㄚ/Y）。
+
+    输出顺序确定（不依赖 set 迭代）：原始名 → 分隔符头部 → 归一化名 → 组合变体，
+    保证关键候选不会因截断/哈希随机而漏查。
+    """
+    from bridge import ocr_win as _ocr
+    raw = str(name or "").strip()
+    if not raw:
+        return []
+    base = _ocr.norm(raw)
+    ordered: list[str] = [raw]
+    for sep in ("|", "｜", "│", "┃", "丨", "︱", "¦", "‖"):
+        if sep in raw:
+            head = raw.split(sep)[0].strip()
+            if head:
+                ordered.append(head)
+    ordered.append(base)
+    chars = list(base)
+    combos = [chars]
+    for idx, ch in enumerate(list(base)):
+        if ch in ("l", "i", "1"):
+            alts = ("l", "i", "1")
+        elif ch in ("\u311a", "\u4e2b", "y"):
+            alts = ("\u311a", "\u4e2b", "y")
+        else:
+            continue
+        nxt = []
+        for seq in combos:
+            for a in alts:
+                item = list(seq)
+                item[idx] = a
+                nxt.append(item)
+        combos = nxt[:limit]
+        if len(combos) >= limit:
+            break
+    for seq in combos:
+        t = "".join(seq).strip()
+        if t:
+            ordered.append(t)
+    out: list[str] = []
+    seen = set()
+    for t in ordered:
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out[:limit]
+
+
+def _local_source_obj(sender):
+    for obj in (getattr(sender, "replica", None), getattr(sender, "db", None),
+                getattr(getattr(sender, "input", None), "replica", None),
+                getattr(getattr(sender, "reader", None), "db", None),
+                getattr(sender, "_replica", None)):
+        if obj is not None and hasattr(obj, "search_contact"):
+            return obj
+    return None
+
+
+def _local_name_candidates(sender, terms) -> tuple[list[dict], str]:
+    """用有限混淆词在本机只读联系人来源查候选；返回 (contacts, status)。
+
+    status: 'none'（无本地来源，如纯配置替身）| 'ok' | 'error'（有来源但读取失败）。
+    """
+    has = _local_source_obj(sender) is not None
+    if not has:
+        return [], "none"
+    out: list[dict] = []
+    err = False
+    seen_terms = set()
+    for term in list(terms):
+        if term in seen_terms:
+            continue
+        seen_terms.add(term)
+        if len(seen_terms) > 48:
+            break
+        rows = search_contact_candidates(sender, term)
+        if rows is None:
+            err = True
+            continue
+        for c in rows:
+            disp = _candidate_display(c)
+            wid = str(c.get("username") or "").strip()
+            if disp and wid:
+                out.append({"name": disp, "wxid": wid})
+    return out, ("error" if err else "ok")
+
+
+def _name_ocr_collision(sender, entries: list[dict], entry: dict) -> dict | None:
+    """目标名本身是否存在另一不同 wxid 的 OCR 可混淆联系人（白名单 + 本机来源）。"""
+    from bridge import ocr_win as _ocr
+    name = str(entry.get("name") or "")
+    wid = str(entry.get("wxid") or "")
+    for other in entries:
+        if str(other.get("wxid") or "") == wid:
+            continue
+        oname = str(other.get("name") or "")
+        if _ocr.norm(oname) == _ocr.norm(name):
+            continue  # 同名重复由既有 by_norm / verify_search_binding 明确分类
+        if _name_collision(name, oname):
+            return {"other": oname, "other_wxid": other.get("wxid"),
+                    "source": "whitelist"}
+    src = _local_source_obj(sender)
+    if src is None:
+        return None
+    src_id = id(src)
+    fp = _entries_fingerprint(entries)
+    key = ("resolve", fp, src_id, _ocr.norm(name))
+    now = _REAL_TIME.time()
+    with _OCR_IDENT_LOCK:
+        hit = _OCR_IDENT_CACHE.get(key)
+        if hit and now - hit[0] < _OCR_IDENT_TTL:
+            return hit[1]
+        if len(_OCR_IDENT_CACHE) > 256:
+            _OCR_IDENT_CACHE.clear()
+    contacts, status = _local_name_candidates(sender, _ocr_variant_terms(name))
+    res = None
+    if status == "error":
+        res = {"other": "", "other_wxid": "", "source": "local_error"}
+    else:
+        for c in contacts:
+            if c["wxid"] == wid:
+                continue
+            if _ocr.norm(c["name"]) == _ocr.norm(name):
+                continue  # 同名候选由 verify_search_binding 分类为 ambiguous_same_name/id_mismatch
+            if _name_collision(name, c["name"]):
+                res = {"other": c["name"], "other_wxid": c["wxid"], "source": "local"}
+                break
+    with _OCR_IDENT_LOCK:
+        _OCR_IDENT_CACHE[key] = (now, res)
+    return res
+
+
+def _observed_identity_conflict(sender, auth: dict, lines: list[str],
+                                allow_member_count: bool) -> dict | None:
+    """观察到的标题读数能否被另一不同 wxid 的联系人同样产生 → 返回冲突信息。"""
+    from bridge import ocr_win as _ocr
+    entries = authorized_contacts(sender)
+    target_wid = str(auth.get("wxid") or "")
+    expected = str(auth.get("expected_title") or "")
+    obs = "\n".join(str(x) for x in lines if str(x).strip())
+    if not obs:
+        return None
+    tolerance_used = True
+    for ln in lines:
+        if _ocr.norm(ln) == _ocr.norm(expected) or (
+                allow_member_count and _ocr._group_title_line(expected, ln)):
+            tolerance_used = False
+            break
+    src = _local_source_obj(sender)
+    fp = _entries_fingerprint(entries)
+    key = ("observed", fp, id(src) if src is not None else 0,
+           _ocr.norm(obs), bool(allow_member_count))
+    now = _REAL_TIME.time()
+    with _OCR_IDENT_LOCK:
+        hit = _OCR_IDENT_CACHE.get(key)
+        if hit and now - hit[0] < _OCR_IDENT_TTL:
+            return hit[1]
+    known: list[dict] = []
+    seen = set()
+
+    def _add(name, wid, origin):
+        ns, ws = str(name or "").strip(), str(wid or "").strip()
+        if not ns or not ws:
+            return
+        k = (ws, _ocr.norm(ns))
+        if k in seen:
+            return
+        seen.add(k)
+        known.append({"name": ns, "wxid": ws, "origin": origin})
+
+    for e in entries:
+        _add(e.get("name"), e.get("wxid"), "whitelist")
+    local_contacts, status = _local_name_candidates(
+        sender, _ocr_variant_terms(obs) + _ocr_variant_terms(expected))
+    for c in local_contacts:
+        _add(c["name"], c["wxid"], "local")
+    conflicts = []
+    matched_target = False
+    for c in known:
+        hit_line = False
+        for ln in lines:
+            try:
+                if _ocr.matches(c["name"], ln, allow_member_count=allow_member_count):
+                    hit_line = True
+                    break
+            except Exception:
+                hit_line = True
+                break
+        if not hit_line:
+            continue
+        if c["wxid"] == target_wid:
+            matched_target = True
+        else:
+            conflicts.append({"name": c["name"], "wxid": c["wxid"], "origin": c["origin"]})
+    result = None
+    if conflicts:
+        result = {"conflicts": conflicts[:4], "source": status}
+    elif tolerance_used and status == "error":
+        result = {"conflicts": [], "source": "local_error"}
+    elif not matched_target and tolerance_used:
+        # 配置白名单里没有任何条目能承载该读数：无法证明归属
+        result = {"conflicts": [], "source": "unmatched"}
+    with _OCR_IDENT_LOCK:
+        _OCR_IDENT_CACHE[key] = (now, result)
+    return result
+
+
 def resolve_authorized_target(sender, who: str, chat_id: str = "") -> dict:
     """按唯一联系人映射核定目标（同名/多义/不在白名单一律拒绝）。"""
     from bridge import ocr_win as _ocr
@@ -397,6 +642,10 @@ def resolve_authorized_target(sender, who: str, chat_id: str = "") -> dict:
             return {"ok": False, "reason": "target_id_mismatch"}
         if not direct and search_term(who_s) != search_term(entry["name"]):
             return {"ok": False, "reason": "target_not_in_whitelist"}
+    _coll = _name_ocr_collision(sender, entries, entry)
+    if _coll:
+        return {"ok": False, "reason": "ambiguous_ocr_identity", "wxid": entry["wxid"],
+                "conflict": _coll}
     return {"ok": True, "entry": entry, "expected_title": entry["name"],
             "wxid": entry["wxid"], "is_group": bool(entry["is_group"])}
 
@@ -472,6 +721,16 @@ def verify_visible_target(sender, who: str, chat_id: str, hwnd: int = 0, *,
         return {"ok": False, "target_check": "mismatch",
                 "reason": "target_identity:title_mismatch", "expected_title": expected,
                 "wxid": auth["wxid"], "observed": " / ".join(lines)[:40]}
+    _conf = _observed_identity_conflict(sender, auth, lines,
+                                        bool(auth.get("is_group")))
+    if _conf:
+        _names = ",".join(str(c.get("name") or "") for c in (_conf.get("conflicts") or []))[:40]
+        return {"ok": False, "target_check": "ambiguous_ocr_identity",
+                "reason": "target_identity:ambiguous_ocr_identity",
+                "expected_title": expected, "wxid": auth["wxid"],
+                "observed": " / ".join(lines)[:40],
+                "conflict": _conf, "conflict_names": _names,
+                "conflict_source": str(_conf.get("source") or "")}
     return {"ok": True, "target_check": "ok", "expected_title": expected,
             "wxid": auth["wxid"], "lines": lines, "confidence": confidence}
 

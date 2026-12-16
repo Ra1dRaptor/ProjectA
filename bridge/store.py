@@ -414,6 +414,9 @@ class Store:
                 ("expires_at", "INTEGER"),
                 ("chat_id", "TEXT DEFAULT ''"),
                 ("send_id", "TEXT DEFAULT ''"),
+                ("created_at", "INTEGER DEFAULT 0"),
+                ("confirmed_at", "INTEGER DEFAULT 0"),
+                ("occurrence_day", "TEXT DEFAULT ''"),
             ):
                 try:
                     self.conn.execute(f"ALTER TABLE proactive_log ADD COLUMN {col} {decl}")
@@ -441,12 +444,28 @@ class Store:
                     "CREATE INDEX IF NOT EXISTS idx_proactive_daily_send ON proactive_daily(send_id)")
             except sqlite3.OperationalError:
                 pass
+            for _col, _decl in (
+                ("claim_token", "TEXT NOT NULL DEFAULT ''"),
+                ("claim_until", "INTEGER NOT NULL DEFAULT 0"),
+                ("confirmed_at", "INTEGER DEFAULT 0"),
+                ("content", "TEXT DEFAULT ''"),
+                ("submitted_at", "INTEGER DEFAULT 0"),
+                ("occurrence_day", "TEXT DEFAULT ''"),
+            ):
+                try:
+                    self.conn.execute(f"ALTER TABLE proactive_daily ADD COLUMN {_col} {_decl}")
+                except sqlite3.OperationalError:
+                    pass
             self.conn.commit()
             try:
                 self._ensure_claim_token_schema()
             except sqlite3.Error:
                 self.conn.close()
                 raise
+            try:
+                self._migrate_proactive_confirmation()
+            except sqlite3.Error:
+                pass
 
     def _ensure_claim_token_schema(self) -> None:
         
@@ -794,38 +813,55 @@ class Store:
     def log_proactive(self, trigger: str, content: str, *,
                       topic_key: str = "", expires_at: int | None = None,
                       status: str = "sent", chat_id: str = "",
-                      send_id: str = "") -> int:
+                      send_id: str = "", confirmed_at: int | None = None,
+                      occurrence_day: str = "") -> int:
         """记录主动消息，并维护话题计数（v2.9.12 P0）。
 
         RUN-07：业务流水只写这一条全文摘要；send_id 引用同一逻辑发送，
-        分段明细由 confirm_send_segment 写入 messages/outbox_delivery。"""
+        分段明细由 confirm_send_segment 写入 messages/outbox_delivery。
+        R14（CO-R13-004）：created_at/occurrence_day/confirmed_at 分开保存；
+        同一 send_id 一旦已确认（sent/answered）正文与确认时间冻结，迟到状态不覆盖。"""
         now = int(time.time())
         chat_id = chat_id or getattr(self, "default_chat_id", "") or ""
         key = (topic_key or trigger or content or "")[:160]
         sid = str(send_id or "")
+        day_s = str(occurrence_day or "") or time.strftime("%Y-%m-%d", time.localtime(now))
         with self._lock:
             if sid:
                 prior = self.conn.execute(
-                    "SELECT id, asked_count FROM proactive_log WHERE send_id=? "
-                    "ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+                    "SELECT id, asked_count, status, confirmed_at FROM proactive_log "
+                    "WHERE send_id=? ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
                 if prior:
+                    pst = str(prior["status"] or "")
+                    if pst == "answered":
+                        return int(prior["id"])
+                    if pst == "sent" and int(prior["confirmed_at"] or 0) > 0 \
+                            and str(status) != "answered":
+                        return int(prior["id"])
+                    new_conf = (int(confirmed_at) if confirmed_at else
+                                int(prior["confirmed_at"] or 0))
                     self.conn.execute(
                         "UPDATE proactive_log SET trigger=?, content=?, sent_at=?, "
-                        "topic_key=?, status=?, expires_at=?, chat_id=? WHERE id=?",
+                        "topic_key=?, status=?, expires_at=?, chat_id=?, confirmed_at=?, "
+                        "occurrence_day=COALESCE(NULLIF(occurrence_day,''), ?) WHERE id=?",
                         (trigger, content, now, key, status,
-                         int(expires_at or (now + 7 * 86400)), chat_id, int(prior["id"])))
+                         int(expires_at or (now + 7 * 86400)), chat_id, new_conf,
+                         day_s, int(prior["id"])))
                     self.conn.commit()
                     return int(prior["id"])
             row = self.conn.execute(
                 "SELECT asked_count FROM proactive_log WHERE topic_key=? AND chat_id=? "
                 "ORDER BY sent_at DESC LIMIT 1", (key, chat_id)).fetchone()
             count = int((row["asked_count"] if row else 0) or 0) + 1
+            conf_v = int(confirmed_at) if confirmed_at else 0
             cur = self.conn.execute(
                 "INSERT INTO proactive_log(trigger,content,sent_at,responded,"
-                "topic_key,status,asked_count,last_asked_at,expires_at,chat_id,send_id)"
-                " VALUES(?,?,?,0,?,?,?,?,?,?,?)",
+                "topic_key,status,asked_count,last_asked_at,expires_at,chat_id,send_id,"
+                "created_at,confirmed_at,occurrence_day)"
+                " VALUES(?,?,?,0,?,?,?,?,?,?,?,?,?,?)",
                 (trigger, content, now, key, status, count, now,
-                 int(expires_at or (now + 7 * 86400)), chat_id, sid),
+                 int(expires_at or (now + 7 * 86400)), chat_id, sid,
+                 now, conf_v, day_s),
             )
             self.conn.commit()
             return int(cur.lastrowid)
@@ -840,9 +876,11 @@ class Store:
             if cur.rowcount > 0:
                 try:
                     self.conn.execute(
-                        "UPDATE proactive_daily SET state='answered', updated_at=? "
+                        "UPDATE proactive_daily SET state='answered', updated_at=?, "
+                        "confirmed_at=CASE WHEN COALESCE(confirmed_at,0)>0 THEN confirmed_at ELSE ? END "
                         "WHERE send_id=(SELECT send_id FROM proactive_log WHERE id=?)",
-                        (int(answered_at or time.time()), int(proactive_id)))
+                        (int(answered_at or time.time()), int(answered_at or time.time()),
+                         int(proactive_id)))
                 except sqlite3.Error:
                     pass
             self.conn.commit()
@@ -887,44 +925,423 @@ class Store:
                     (int(ts),)).fetchone()
             return row is not None
 
-    def proactive_count_today(self, chat_id: str = "") -> int:
-        """今天的主动消息**已确认发送**条数（CO-R12-004）。
+    def _pro_confirmed_expr(self) -> str:
+        """确认时间表达式：优先 confirmed_at（真实送达回执时间），旧行回退 sent_at。"""
+        if not hasattr(self, "_pro_conf_ok"):
+            try:
+                cols = {r[1] for r in self.conn.execute("PRAGMA table_info(proactive_log)")}
+                self._pro_conf_ok = "confirmed_at" in cols
+            except sqlite3.Error:
+                self._pro_conf_ok = False
+        return ("CASE WHEN confirmed_at IS NOT NULL AND confirmed_at>0 THEN confirmed_at ELSE sent_at END"
+                if self._pro_conf_ok else "sent_at")
 
-        只统计 status IN ('sent','answered') 的真实入账；干跑(dry_run)、待投递
-        (queued/deferred)、待核对(hold/reserved)、过期(expired)、取消(cancelled)、
-        无效(invalid) 均不占用已发送额度。
+    @staticmethod
+    def _day_bounds(day: str) -> tuple[int, int]:
+        try:
+            st = int(time.mktime(time.strptime(str(day) + " 00:00:00", "%Y-%m-%d %H:%M:%S")))
+            return st, st + 86400
+        except Exception:
+            dt = time.localtime()
+            st = int(time.mktime((dt.tm_year, dt.tm_mon, dt.tm_mday, 0, 0, 0, 0, 0, -1)))
+            return st, st + 86400
+
+    def _receipt_ts_locked(self, send_id: str) -> int:
+        sid = str(send_id or "").strip()
+        if not sid:
+            return 0
+        try:
+            row = self.conn.execute(
+                "SELECT MAX(ts) m FROM messages WHERE direction='out' AND "
+                "(msg_key=? OR msg_key LIKE ?)", (sid, sid + ":seg:%")).fetchone()
+            return int(row["m"] or 0) if row else 0
+        except sqlite3.Error:
+            return 0
+
+    def proactive_receipt_ts(self, send_id: str) -> int:
+        """逻辑 send_id 的真实送达回执时间（messages 出站 ts 最大值；无回执返回 0）。"""
+        with self._lock:
+            return self._receipt_ts_locked(send_id)
+
+    def _pro_log_mark_sent_locked(self, send_id: str, ts: int) -> int:
+        sid = str(send_id or "").strip()
+        if not sid:
+            return 0
+        changed = 0
+        try:
+            rows = self.conn.execute(
+                "SELECT id,status,confirmed_at FROM proactive_log WHERE send_id=?", (sid,)).fetchall()
+        except sqlite3.Error:
+            return 0
+        for r in rows:
+            cur = str(r["status"] or "")
+            if cur == "answered":
+                continue
+            if cur in ("sent", "answered") and int(r["confirmed_at"] or 0) > 0:
+                continue
+            self.conn.execute(
+                "UPDATE proactive_log SET status='sent', confirmed_at=? WHERE id=?",
+                (int(ts), int(r["id"])))
+            changed += 1
+        return changed
+
+    def _pro_log_mark_answered_locked(self, send_id: str, ts: int) -> int:
+        sid = str(send_id or "").strip()
+        if not sid:
+            return 0
+        try:
+            rows = self.conn.execute(
+                "SELECT id,confirmed_at FROM proactive_log WHERE send_id=?", (sid,)).fetchall()
+        except sqlite3.Error:
+            return 0
+        changed = 0
+        for r in rows:
+            if int(r["confirmed_at"] or 0) <= 0:
+                self.conn.execute(
+                    "UPDATE proactive_log SET confirmed_at=? WHERE id=?", (int(ts), int(r["id"])))
+            changed += 1
+        return changed
+
+    def proactive_count_today(self, chat_id: str = "") -> int:
+        """今天**已确认送达**的主动消息条数（CO-R13-004）。
+
+        按真实确认时间（confirmed_at，旧行回退 sent_at）归属本地自然日：
+        昨日排队今日确认 → 计入今日；干跑/排队/待核对/过期/取消不占额度。
         """
-        lt = time.localtime()
-        start = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday,
-                                 0, 0, 0, 0, 0, -1)))
+        day = time.strftime("%Y-%m-%d")
+        start, end = self._day_bounds(day)
+        expr = self._pro_confirmed_expr()
         with self._lock:
             if chat_id:
                 row = self.conn.execute(
-                    "SELECT COUNT(*) c FROM proactive_log WHERE sent_at>=? AND chat_id=? "
-                    "AND status IN ('sent','answered')",
-                    (start, str(chat_id))).fetchone()
+                    f"SELECT COUNT(*) c FROM proactive_log WHERE status IN ('sent','answered') "
+                    f"AND {expr}>=? AND {expr}<? AND chat_id=?",
+                    (start, end, str(chat_id))).fetchone()
             else:
                 row = self.conn.execute(
-                    "SELECT COUNT(*) c FROM proactive_log WHERE sent_at>=? "
-                    "AND status IN ('sent','answered')",
-                    (start,)).fetchone()
-        return int(row["c"])
+                    f"SELECT COUNT(*) c FROM proactive_log WHERE status IN ('sent','answered') "
+                    f"AND {expr}>=? AND {expr}<?", (start, end)).fetchone()
+        return int(row["c"] or 0)
 
     def proactive_last_sent_at(self, chat_id: str = "") -> int:
-        """最近一条已确认发送（sent/answered）的时间戳；未确认状态不计。"""
+        """最近一条已确认送达（sent/answered）的确认时间；未确认状态不计。"""
+        expr = self._pro_confirmed_expr()
         with self._lock:
             if chat_id:
                 row = self.conn.execute(
-                    "SELECT MAX(sent_at) m FROM proactive_log WHERE chat_id=? "
-                    "AND status IN ('sent','answered')", (str(chat_id),)).fetchone()
+                    f"SELECT MAX({expr}) m FROM proactive_log WHERE chat_id=? "
+                    f"AND status IN ('sent','answered')", (str(chat_id),)).fetchone()
             else:
                 row = self.conn.execute(
-                    "SELECT MAX(sent_at) m FROM proactive_log "
-                    "WHERE status IN ('sent','answered')").fetchone()
+                    f"SELECT MAX({expr}) m FROM proactive_log "
+                    f"WHERE status IN ('sent','answered')").fetchone()
         try:
             return int(row["m"] or 0)
         except Exception:
             return 0
+
+    # ---- R14：一次主动业务发生的原子取得/状态机/恢复（CO-R13-003/004） ----
+    def _reconcile_daily_locked(self, row: dict, now_i: int, lease: int = 900) -> dict:
+        """在调用方已持有写事务内，把一条 proactive_daily 行对照回执来源恢复。"""
+        cid, day = str(row.get("chat_id") or ""), str(row.get("day") or "")
+        state = str(row.get("state") or "")
+        sid = str(row.get("send_id") or "")
+        tok = str(row.get("claim_token") or "")
+
+        def _upd(new_state, **kw):
+            sets = ["state=?", "updated_at=?", "claim_token=''", "claim_until=0"]
+            args = [str(new_state)[:24], now_i]
+            for k in ("reason", "retry_after", "confirmed_at", "content", "row_id"):
+                if k in kw and kw[k] is not None:
+                    sets.append(k + "=?")
+                    args.append(kw[k])
+            args += [cid, day]
+            self.conn.execute("UPDATE proactive_daily SET " + ", ".join(sets) +
+                              " WHERE chat_id=? AND day=?", args)
+            r2 = self.conn.execute(
+                "SELECT * FROM proactive_daily WHERE chat_id=? AND day=?", (cid, day)).fetchone()
+            return dict(r2) if r2 else {}
+
+        if state == "reserved":
+            cu = int(row.get("claim_until") or 0)
+            stale = ((cu > 0 and cu <= now_i and tok != "")
+                     or (cu <= now_i and now_i - int(row.get("updated_at") or 0) >= int(lease)))
+            if stale:
+                r = _upd("retry", reason="stale_reserved", retry_after=0)
+                return {"state": "retry", "reason": "stale_reserved", "row": r, "changed": True}
+            return {"state": state, "reason": str(row.get("reason") or ""), "row": row, "changed": False}
+        if state == "submitting":
+            if int(row.get("claim_until") or 0) > now_i:
+                return {"state": state, "reason": "submitting", "row": row, "changed": False}
+            term = self.send_terminal_state(sid) if sid else ""
+            if term == "sent":
+                ts = self._receipt_ts_locked(sid) or now_i
+                self._pro_log_mark_sent_locked(sid, ts)
+                r = _upd("sent", reason="recovered_receipt", confirmed_at=ts)
+                return {"state": "sent", "reason": "recovered_receipt", "row": r, "changed": True}
+            if term in ("unknown", "draft-left", "partial"):
+                r = _upd("hold", reason="submitting_receipt_unknown")
+                return {"state": "hold", "reason": "submitting_receipt_unknown", "row": r, "changed": True}
+            try:
+                q = self.conn.execute(
+                    "SELECT 1 FROM outbox_queue WHERE msg_id=? OR msg_id LIKE ? LIMIT 1",
+                    (sid, sid + ":seg:%")).fetchone() if sid else None
+            except sqlite3.Error:
+                q = None
+            if q:
+                r = _upd("queued", reason="recovered_queued")
+                return {"state": "queued", "reason": "recovered_queued", "row": r, "changed": True}
+            r = _upd("hold", reason="submitting_unconfirmed")
+            return {"state": "hold", "reason": "submitting_unconfirmed", "row": r, "changed": True}
+        if state in ("queued", "deferred"):
+            term = self.send_terminal_state(sid) if sid else ""
+            if term == "sent":
+                ts = self._receipt_ts_locked(sid) or now_i
+                self._pro_log_mark_sent_locked(sid, ts)
+                r = _upd("sent", reason="recovered_receipt", confirmed_at=ts)
+                return {"state": "sent", "reason": "recovered_receipt", "row": r, "changed": True}
+            if term in ("unknown", "draft-left", "partial"):
+                r = _upd("hold", reason="queued_receipt_unknown")
+                return {"state": "hold", "reason": "queued_receipt_unknown", "row": r, "changed": True}
+            today = time.strftime("%Y-%m-%d", time.localtime(now_i))
+            if day and day < today:
+                r = _upd("expired", reason="expired_unconfirmed")
+                try:
+                    self.conn.execute(
+                        "UPDATE proactive_log SET status='expired' WHERE send_id=? "
+                        "AND status IN ('deferred','queued')", (sid,))
+                except sqlite3.Error:
+                    pass
+                return {"state": "expired", "reason": "expired_unconfirmed", "row": r, "changed": True}
+            return {"state": state, "reason": str(row.get("reason") or ""), "row": row, "changed": False}
+        return {"state": state, "reason": str(row.get("reason") or ""), "row": row, "changed": False}
+
+    def proactive_reconcile(self, chat_id: str | None = None) -> list[dict]:
+        """恢复本机/跨进程遗留的未终态主动发生（reserved/submitting/queued/deferred）。"""
+        now_i = int(time.time())
+        out: list[dict] = []
+        with self._lock, self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            if chat_id:
+                rows = self.conn.execute(
+                    "SELECT * FROM proactive_daily WHERE chat_id=? AND state IN "
+                    "('reserved','submitting','queued','deferred')", (str(chat_id),)).fetchall()
+            else:
+                rows = self.conn.execute(
+                    "SELECT * FROM proactive_daily WHERE state IN "
+                    "('reserved','submitting','queued','deferred')").fetchall()
+            for r in rows:
+                d = self._reconcile_daily_locked(dict(r), now_i)
+                out.append({"chat_id": str(r["chat_id"]), "day": str(r["day"]), **d})
+        return out
+
+    def proactive_acquire_daily(self, chat_id: str, day: str, occurrence_id: str, *,
+                                max_total: int = 9, now: int | None = None,
+                                lease: int = 900, send_id: str = "") -> dict:
+        """在一个 SQLite 事务内取得 (联系人, 当日) 发生权与全局额度位（CO-R13-003）。
+
+        · INSERT / CAS 的结果决定当前调用是否有发送权；失败者在调用模型/适配器前退出；
+        · 全局上限 = 今日已确认 + 今日仍持有有效提交权的预占（reserved/submitting）；
+        · 旧 reserved 无令牌行在租约过期后可重领（提交前可证）；submitting 过期先对照回执。
+        """
+        cid, day_s, occ = str(chat_id), str(day), str(occurrence_id)
+        now_i = int(now if now is not None else time.time())
+        token = uuid4().hex
+        with self._lock, self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            row_f = self.conn.execute(
+                "SELECT * FROM proactive_daily WHERE chat_id=? AND day=?", (cid, day_s)).fetchone()
+            row = dict(row_f) if row_f else None
+            if row is not None:
+                state = str(row.get("state") or "")
+                if state in ("reserved", "submitting", "queued", "deferred", "sent", "answered", "hold"):
+                    rec = self._reconcile_daily_locked(row, now_i, lease=lease)
+                    state = str(rec.get("state") or state)
+                    row = rec.get("row") or row
+                    if state in ("reserved", "submitting"):
+                        if str(row.get("claim_token") or "") or now_i - int(row.get("updated_at") or 0) < lease:
+                            return {"acquired": False, "reason": "occurrence:" + state, "row": row}
+                    elif state in ("sent", "answered"):
+                        return {"acquired": False, "reason": "occurrence:" + state, "row": row}
+                    elif state == "hold":
+                        return {"acquired": False, "reason": "occurrence:hold", "row": row,
+                                "detail": str(row.get("reason") or "")}
+                    elif state in ("queued", "deferred"):
+                        return {"acquired": False, "reason": "occurrence:" + state, "row": row,
+                                "detail": str(row.get("reason") or "")}
+                    elif state == "retry":
+                        ra = int(row.get("retry_after") or 0)
+                        if ra and now_i < ra:
+                            return {"acquired": False, "reason": "retry_wait", "row": row,
+                                    "retry_after": ra}
+                elif state == "retry":
+                    ra = int(row.get("retry_after") or 0)
+                    if ra and now_i < ra:
+                        return {"acquired": False, "reason": "retry_wait", "row": row,
+                                "retry_after": ra}
+                # dry_run / expired / cancelled / blocked / retry(due) / stale reserved / stale retry → reclaimable
+            today = time.strftime("%Y-%m-%d", time.localtime(now_i))
+            d_start, d_end = self._day_bounds(today)
+            expr = self._pro_confirmed_expr()
+            c_row = self.conn.execute(
+                f"SELECT COUNT(*) c FROM proactive_log WHERE status IN ('sent','answered') "
+                f"AND {expr}>=? AND {expr}<?", (d_start, d_end)).fetchone()
+            confirmed_today = int(c_row["c"] or 0)
+            a_row = self.conn.execute(
+                "SELECT COUNT(*) c FROM proactive_daily WHERE day=? AND ("
+                " (state IN ('reserved','submitting') AND claim_until>?)"
+                " OR (state='reserved' AND COALESCE(claim_token,'')='' AND updated_at>?))",
+                (today, now_i, now_i - int(lease))).fetchone()
+            active = int(a_row["c"] or 0)
+            if confirmed_today + active >= int(max_total):
+                return {"acquired": False, "reason": "global_cap", "row": row,
+                        "confirmed_today": confirmed_today, "active": active}
+            if row is None:
+                new_sid = str(send_id or "") or f"{cid}:pro:{day_s}:{uuid4().hex[:8]}"
+                try:
+                    self.conn.execute(
+                        "INSERT INTO proactive_daily(chat_id,day,occurrence_id,state,send_id,"
+                        "attempts,created_at,updated_at,claim_token,claim_until,reason,retry_after) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (cid, day_s, occ, "reserved", new_sid, 1, now_i, now_i,
+                         token, now_i + int(lease), "", 0))
+                except sqlite3.IntegrityError:
+                    r2 = self.conn.execute(
+                        "SELECT * FROM proactive_daily WHERE chat_id=? AND day=?", (cid, day_s)).fetchone()
+                    return {"acquired": False, "reason": "occurrence:reserved",
+                            "row": dict(r2) if r2 else None}
+                attempts = 1
+            else:
+                old_state = str(row.get("state") or "")
+                old_tok = str(row.get("claim_token") or "")
+                new_sid = str(send_id or "")
+                if not new_sid and old_state == "reserved":
+                    new_sid = str(row.get("send_id") or "")
+                if not new_sid:
+                    new_sid = f"{cid}:pro:{day_s}:{uuid4().hex[:8]}"
+                attempts = int(row.get("attempts") or 0) + 1
+                cur = self.conn.execute(
+                    "UPDATE proactive_daily SET state='reserved', occurrence_id=?, send_id=?, "
+                    "attempts=?, claim_token=?, claim_until=?, updated_at=?, reason='', retry_after=0 "
+                    "WHERE chat_id=? AND day=? AND state=? AND COALESCE(claim_token,'')=?",
+                    (occ, new_sid, attempts, token, now_i + int(lease), now_i,
+                     cid, day_s, old_state, old_tok))
+                if int(cur.rowcount or 0) != 1:
+                    r2 = self.conn.execute(
+                        "SELECT * FROM proactive_daily WHERE chat_id=? AND day=?", (cid, day_s)).fetchone()
+                    return {"acquired": False, "reason": "occurrence:cas_lost",
+                            "row": dict(r2) if r2 else None}
+            r2 = self.conn.execute(
+                "SELECT * FROM proactive_daily WHERE chat_id=? AND day=?", (cid, day_s)).fetchone()
+        return {"acquired": True, "token": token, "send_id": new_sid,
+                "occurrence_id": occ, "attempt": attempts, "day": day_s,
+                "row": dict(r2) if r2 else None}
+
+    def proactive_begin_submit(self, chat_id: str, day: str, *, token: str,
+                               now: int | None = None, lease: int = 900) -> bool:
+        """CAS：reserved → submitting（仅持有令牌者可进入提交边界）。"""
+        now_i = int(now if now is not None else time.time())
+        with self._lock, self.conn:
+            cur = self.conn.execute(
+                "UPDATE proactive_daily SET state='submitting', submitted_at=?, updated_at=?, "
+                "claim_until=? WHERE chat_id=? AND day=? AND state='reserved' AND claim_token=?",
+                (now_i, now_i, now_i + int(lease), str(chat_id), str(day), str(token)))
+            return int(cur.rowcount or 0) == 1
+
+    def proactive_transition_daily(self, chat_id: str, day: str, *, token: str,
+                                   from_state: str, to_state: str,
+                                   send_id: str | None = None,
+                                   reason: str | None = None,
+                                   retry_after: int | None = None,
+                                   confirmed_at: int | None = None,
+                                   content: str | None = None,
+                                   row_id: int | None = None,
+                                   now: int | None = None) -> bool:
+        """按 (state, claim_token) 的 CAS 状态转移；释放令牌除非目标仍是 reserved/submitting。"""
+        now_i = int(now if now is not None else time.time())
+        sets = ["state=?", "updated_at=?"]
+        args: list = [str(to_state)[:24], now_i]
+        if to_state not in ("reserved", "submitting"):
+            sets.append("claim_token=''")
+            sets.append("claim_until=0")
+        if send_id is not None:
+            sets.append("send_id=?")
+            args.append(str(send_id)[:120])
+        if reason is not None:
+            sets.append("reason=?")
+            args.append(str(reason)[:160])
+        if retry_after is not None:
+            sets.append("retry_after=?")
+            args.append(int(retry_after))
+        if confirmed_at is not None:
+            sets.append("confirmed_at=?")
+            args.append(int(confirmed_at))
+        if content is not None:
+            sets.append("content=?")
+            args.append(str(content)[:2000])
+        if row_id is not None:
+            sets.append("row_id=?")
+            args.append(int(row_id))
+        args += [str(chat_id), str(day), str(from_state), str(token)]
+        with self._lock, self.conn:
+            cur = self.conn.execute(
+                "UPDATE proactive_daily SET " + ", ".join(sets) +
+                " WHERE chat_id=? AND day=? AND state=? AND claim_token=?", args)
+            return int(cur.rowcount or 0) == 1
+
+    def proactive_release_daily(self, chat_id: str, day: str, token: str, *,
+                                state: str = "retry", reason: str = "",
+                                retry_after: int = 0, now: int | None = None) -> bool:
+        """持有者（reserved/submitting）释放本次预占到 retry/hold/dry_run 等，按令牌 CAS。"""
+        now_i = int(now if now is not None else time.time())
+        with self._lock, self.conn:
+            cur = self.conn.execute(
+                "UPDATE proactive_daily SET state=?, updated_at=?, reason=?, retry_after=?, "
+                "claim_token='', claim_until=0 WHERE chat_id=? AND day=? AND claim_token=? "
+                "AND state IN ('reserved','submitting')",
+                (str(state)[:24], now_i, str(reason)[:160], int(retry_after or 0),
+                 str(chat_id), str(day), str(token)))
+            return int(cur.rowcount or 0) == 1
+
+    def _migrate_proactive_confirmation(self) -> None:
+        """旧数据可追溯回填：从 messages/outbox 回执回填 confirmed_at；无回执行保留原值按兼容口径。"""
+        with self._lock:
+            try:
+                self.conn.execute("BEGIN IMMEDIATE")
+                cols = {r[1] for r in self.conn.execute("PRAGMA table_info(proactive_log)")}
+                if "confirmed_at" not in cols:
+                    return
+                rows = self.conn.execute(
+                    "SELECT id, send_id, sent_at, status, occurrence_day, created_at, confirmed_at "
+                    "FROM proactive_log WHERE COALESCE(created_at,0)=0 OR COALESCE(confirmed_at,0)=0 "
+                    "OR COALESCE(occurrence_day,'')=''").fetchall()
+                for r in rows:
+                    rid = int(r["id"])
+                    sent_at = int(r["sent_at"] or 0)
+                    sets, args = [], []
+                    if not str(r["occurrence_day"] or "").strip() and sent_at:
+                        sets.append("occurrence_day=?")
+                        args.append(time.strftime("%Y-%m-%d", time.localtime(sent_at)))
+                    if not int(r["created_at"] or 0) and sent_at:
+                        sets.append("created_at=?")
+                        args.append(sent_at)
+                    if (str(r["status"] or "") in ("sent", "answered")
+                            and not int(r["confirmed_at"] or 0)):
+                        sid = str(r["send_id"] or "").strip()
+                        ts = self._receipt_ts_locked(sid) if sid else 0
+                        if ts > 0:
+                            sets.append("confirmed_at=?")
+                            args.append(ts)
+                    if sets:
+                        args.append(rid)
+                        self.conn.execute(
+                            "UPDATE proactive_log SET " + ", ".join(sets) + " WHERE id=?", args)
+                self.conn.commit()
+            except sqlite3.Error:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
 
     # ---- R13：每日保底预占（每位联系人每个本地日期唯一发生） ----
     def proactive_get_daily(self, chat_id: str, day: str) -> dict | None:
@@ -1508,22 +1925,60 @@ class Store:
             return int(hit["id"])
         return 0
 
-    def mark_proactive_send_status(self, send_id: str, status: str) -> int:
-        """主动业务流水引用同一 send_id；重试确认后把 deferred 更新为最终状态。"""
+    def mark_proactive_send_status(self, send_id: str, status: str, *,
+                                   confirmed_at: int | None = None) -> int:
+        """主动业务流水引用同一 send_id；重试确认后把 deferred 更新为最终状态。
+
+        R14（CO-R13-004）：sent/answered 写入真实确认时间（优先回执 messages.ts），
+        按确认日计当日额度；重复确认幂等（不改已确认时间）；answered 行不回退。"""
         sid = str(send_id or "").strip()
         if not sid:
             return 0
-        with self._lock, self.conn:
-            cur = self.conn.execute(
-                "UPDATE proactive_log SET status=? WHERE send_id=? AND status!='answered'",
-                (str(status or ""), sid))
+        now = int(time.time())
+        st = str(status or "")
+        conf = int(confirmed_at) if confirmed_at else 0
+        if not conf and st in ("sent", "answered"):
+            conf = self._receipt_ts_locked(sid) or now
+        changed = 0
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT id, status, confirmed_at FROM proactive_log WHERE send_id=?", (sid,)).fetchall()
+            for r in rows:
+                cur_status = str(r["status"] or "")
+                if cur_status == "answered":
+                    continue
+                if st in ("sent", "answered"):
+                    if cur_status in ("sent", "answered") and int(r["confirmed_at"] or 0) > 0:
+                        continue
+                    cur = self.conn.execute(
+                        "UPDATE proactive_log SET status=?, confirmed_at=? "
+                        "WHERE id=? AND status!='answered'", (st, int(conf), int(r["id"])))
+                else:
+                    cur = self.conn.execute(
+                        "UPDATE proactive_log SET status=? WHERE id=? AND status!='answered'",
+                        (st, int(r["id"])))
+                changed += int(cur.rowcount or 0)
             try:
-                self.conn.execute(
-                    "UPDATE proactive_daily SET state=?, updated_at=? WHERE send_id=?",
-                    (str(status or "")[:24], int(time.time()), sid))
+                d = self.conn.execute(
+                    "SELECT state, confirmed_at FROM proactive_daily WHERE send_id=?", (sid,)).fetchone()
+                if d:
+                    dst = str(d["state"] or "")
+                    if st in ("sent", "answered"):
+                        if dst != "answered":
+                            self.conn.execute(
+                                "UPDATE proactive_daily SET state=?, "
+                                "confirmed_at=CASE WHEN COALESCE(confirmed_at,0)>0 THEN confirmed_at ELSE ? END, "
+                                "updated_at=?, claim_token='', claim_until=0 WHERE send_id=?",
+                                (st[:24], int(conf), now, sid))
+                    elif st not in ("sent", "answered"):
+                        self.conn.execute(
+                            "UPDATE proactive_daily SET state=?, updated_at=? WHERE send_id=? "
+                            "AND state NOT IN ('sent','answered')",
+                            (st[:24], now, sid))
             except sqlite3.Error:
                 pass
-        return int(cur.rowcount or 0)
+            self.conn.commit()
+        return int(changed)
 
     def diagnose_send_ledger(self, chat_id: str | None = None, limit: int = 500) -> dict[str, Any]:
         """历史只读诊断：按同一目标、提交标识、分段顺序与真实回执归并读视图。

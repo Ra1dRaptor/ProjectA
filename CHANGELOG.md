@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## 6.9.28-r14 (2026-12-17)
+
+### R14 修复（独立复核 CO-R13-001~009 整批收口）
+
+- 目标身份唯一绑定（CO-R13-001）：OCR 容错与精确匹配都绑定唯一实际联系人——白名单 + 本机只读联系人来源核碰撞，任一不同 wxid 可落到同一读数、来源不可用无法排歧或匹配仅靠容错而无法证明归属时，在正文前返回 `ambiguous_ocr_identity`；保留唯一联系人 Lily→LiIy、Chos1npm→ChosInpm、LVVㄚ→LVVY 与竖线变体；配置/联系人更新后缓存按指纹失效。
+- 请求内单帧（CO-R13-002）：删除进程级共享帧指针；`visible_title_result` 每次请求只抓一张覆盖主标题与短名后备裁剪的父帧，显式传参给 5 个变体与后备 OCR；抓帧失败立即返回 `capture_failed`（零变体、零后备、零原生抓屏）；图像与临时文件按请求关闭清理；并发请求互不串帧。
+- 主动发生原子独占与恢复（CO-R13-003）：`Store.proactive_acquire_daily` 在单个 SQLite `BEGIN IMMEDIATE` 事务内同时取得 (联系人, 当日) 发生权与全局额度位（今日已确认 + 仍持有有效提交权的预占），失败者在模型/适配器前退出；状态机 `reserved → submitting → sent/queued/deferred/hold/dry_run/retry/expired` 全部按 (state, claim_token) CAS；stale reserved 可重领，submitting/queued 过期对照 `send_terminal_state`/`outbox_queue`/`messages` 恢复为 sent/queued/hold（未知进入可见待核对，不盲目重发）。
+- 跨日确认与额度归属（CO-R13-004）：`proactive_log` 增加 `created_at/confirmed_at/occurrence_day`，今日额度、最近发送与随机间隔按真实送达确认时间计算；`mark_proactive_send_status` 从回执取确认时间、重复确认幂等、answered 不回退；旧 sent/answered 记录可追溯回填，无回执保留原值兼容口径；同一 send_id 已确认正文/时间冻结；`ok=true,queued=true` 矛盾返回按未确认记 queued，不占额度。
+- 每日首条与安全候选（CO-R13-005/006）：回应率降温与静默阈值只影响当日已发后的追加，不阻断今日 0 条的首条保底（静默时段/暂停/未启用/全局上限/身份仍硬阻断）；模型草稿与有界安全候选走同一 `_validate_draft`，模型拒发/解析失败/空池/去重/禁区/标签/接地拒绝时在本次 tick 检验安全候选；校验器异常/不可用返回 `validator_error`，停止本轮零适配器调用并记 retry/原因；最终整形后再次校验发送体。
+- 结构化天气完全绑定（CO-R13-007）：有结构化 facts 时天气集合只来自 facts，一般文本锚点（新闻/热搜）不得扩充；地点、绝对/相对日期、当前/最高/最低温度、降水概率/降雨几率、湿度、风速分别按字段绑定；Unicode 负号/零下/小数/单位数、°F/℉/华氏度、m/s/风级全部显式校验或拒绝；旧文本锚点接口委托同一校验入口。
+- 工件与本机（CO-R13-008/009）：CI pin 对应最终重建包；清单/回执校准提交计数口径与同一相对路径的原始日志随 relay 携带。
+
 ## 6.9.28-r13 (2026-12-17)
 
 ### R13 修复（CO-R12-002~008）

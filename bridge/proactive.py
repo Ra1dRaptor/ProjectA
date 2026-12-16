@@ -700,16 +700,23 @@ class ProactiveEngine:
         if sig.get("sent_today_total", 0) >= self.max_per_day_total:
             return False, f"今日主动消息已达全局上限（{self.max_per_day_total} 条）"
         
-        # R13（CO-R12-004）：当日保底预占状态。已确认/待投递/待核对占位不重复发起；
-        # 干跑/过期/取消释放占位；retry 按明确时间点重试。
+        # R14（CO-R13-003）：先恢复遗留未终态（stale reserved→retry；submitting/queued 对照回执），
+        # 当日保底预占状态仍由原子取得入口最终决定。
         _day = time.strftime("%Y-%m-%d", time.localtime(int(sig.get("now") or time.time())))
+        try:
+            if hasattr(self.store, "proactive_reconcile"):
+                self.store.proactive_reconcile(self.target)
+        except Exception:
+            pass
         try:
             _res = self.store.proactive_get_daily(self.target, _day)
         except Exception:
             _res = None
         _rst = str((_res or {}).get("state") or "")
-        if _rst in ("reserved", "queued", "deferred", "hold"):
+        if _rst in ("reserved", "submitting", "queued", "deferred", "hold"):
             return False, f"今日主动保底已占位（{_rst}），不重复发起"
+        if _rst in ("sent", "answered"):
+            return False, f"今日主动保底已确认（{_rst}）"
         if _rst == "retry":
             _ra = int((_res or {}).get("retry_after") or 0)
             if _ra and int(sig.get("now") or 0) < _ra:
@@ -737,8 +744,11 @@ class ProactiveEngine:
                                f"（本轮随机要求 ≥{_gap_need // 60} 分钟）")
 
         
+        # R14（CO-R13-005）：回应率降温只影响当日已发过（非首条）的追加；今日 0 条的首条保底
+        # 不允许被历史未回复/低回应率饿死。
         rate = sig.get("proactive_response_rate")
-        if rate is not None and rate < 0.34 and len(self.store.recent_proactive(chat_id=self.target, strict=True, limit=5)) >= 3:
+        if (sig.get("sent_today", 0) > 0 and rate is not None and rate < 0.34
+                and len(self.store.recent_proactive(chat_id=self.target, strict=True, limit=5)) >= 3):
             need = self.idle_hours_trigger * 3
             if sig["idle_hours"] < need:
                 return False, f"近期主动消息回应率偏低（{rate:.0%}），已降温（需静默 ≥{need:.0f}h）"
@@ -867,7 +877,7 @@ class ProactiveEngine:
                 return fixed
         return draft
 
-    # ---- R13 保底/单次调用/接地辅助 ----
+    # ---- R14 保底候选/单次调用/共用校验/原子发生（CO-R13-003..006） ----
     def _confirmed_recent(self, limit: int = 20) -> list[dict]:
         try:
             rec = self.store.recent_proactive(chat_id=self.target, strict=True, limit=limit)
@@ -875,13 +885,8 @@ class ProactiveEngine:
             return []
         return [r for r in rec if str(r.get("status") or "") in ("sent", "answered")]
 
-    def _fallback_draft(self, sig: dict, attempt: int = 0) -> str:
-        """确定性安全保底候选（CO-R12-003）。
-
-        优先用结构化天气事实拼一句（数值均来自取回字段）；否则使用无任何事实
-        声明的时段问候。仍须通过去重、标签冷却与人设禁区过滤；全部不可用时
-        返回空串，由调用方安排明确重试并保留未完成状态。
-        """
+    def _fallback_candidates(self, sig: dict, attempt: int = 0) -> list[str]:
+        """有界确定性安全候选：结构化天气完整句（数值均来自取回字段）+ 无事实时段问候。"""
         facts = sig.get("weather_facts") if isinstance(sig.get("weather_facts"), dict) else None
         cands: list[str] = []
         if facts and facts.get("city") and facts.get("temp_c") is not None:
@@ -889,8 +894,17 @@ class ProactiveEngine:
             desc = str(facts.get("desc") or "").strip()
             t = _fmt_num(facts.get("temp_c"))
             if city and t:
-                line = (f"{city}今天{desc}，气温{t}°C" if desc
-                        else f"{city}今天气温{t}°C")
+                today = time.strftime("%Y-%m-%d", time.localtime(int(sig.get("now") or time.time())))
+                fd = str(facts.get("date_local") or "").strip()
+                if desc and fd == today:
+                    lead = f"{city}今天{desc}"
+                elif desc:
+                    lead = f"{city}{desc}"
+                elif fd == today:
+                    lead = f"{city}今天"
+                else:
+                    lead = city
+                line = f"{lead}，气温{t}°C" if lead else f"气温{t}°C"
                 rp = facts.get("rain_prob_pct")
                 if rp is not None and float(rp) >= 40:
                     line += f"，降水概率{_fmt_num(rp)}%"
@@ -907,11 +921,21 @@ class ProactiveEngine:
         else:
             pool = ["还没睡的话，早点休息。"]
         cands.extend(pool)
+        out: list[str] = []
+        seen = set()
+        for c in cands:
+            if c and c.strip() and c not in seen:
+                seen.add(c)
+                out.append(c)
+        if attempt and out:
+            k = int(attempt) % len(out)
+            out = out[k:] + out[:k]
+        return out[:6]
+
+    def _fallback_draft(self, sig: dict, attempt: int = 0) -> str:
+        """确定性安全保底候选（保留旧调用接口）：返回首个通过去重/标签/禁区的候选。"""
         rec = self._confirmed_recent(limit=10)
-        for i in range(len(cands)):
-            cand = cands[(i + int(attempt or 0)) % len(cands)]
-            if not cand or not cand.strip():
-                continue
+        for cand in self._fallback_candidates(sig, attempt=attempt):
             if self._too_similar(cand, rec):
                 continue
             if self._tags_blocked(cand) or self._topic_blocked(cand):
@@ -919,8 +943,51 @@ class ProactiveEngine:
             return cand
         return ""
 
+    def _validate_draft(self, draft: str, source: str, sig: dict,
+                        anchor: str) -> tuple[bool, str, str]:
+        """模型草稿与安全候选共用的小型校验入口（CO-R13-005/006）。
+
+        返回 (ok, code, detail)。校验器自身异常/不可用返回 code='validator_error'，
+        调用方必须停止本轮（候选不能绕过同一校验器，正文零提交）。
+        """
+        text = str(draft or "").strip()
+        if not text:
+            return False, "draft_empty", ""
+        rec20 = self._confirmed_recent(limit=20)
+        if self._too_similar(text, rec20):
+            return False, "too_similar", "内容与近期主动消息过于相似"
+        if self._tags_blocked((source or "") + " " + text):
+            return False, "tags_cooling", "话题标签在冷却期"
+        if self._topic_blocked(text):
+            return False, "taboo", "人设禁区"
+        try:
+            from bridge import topics as _tp
+            fn = getattr(_tp, "draft_grounded", None)
+            if not callable(fn):
+                return False, "validator_error", "draft_grounded_unavailable"
+            ok_g, why_g = fn(text, anchor, facts=sig.get("weather_facts"),
+                             now=sig.get("now"))
+        except Exception as exc:
+            return False, "validator_error", f"{type(exc).__name__}:{str(exc)[:80]}"
+        if not ok_g:
+            return False, "ungrounded", str(why_g or "ungrounded")
+        return True, "", ""
+
+    def _audit_validation_block(self, code: str, detail: str, draft: str) -> None:
+        try:
+            if code == "ungrounded":
+                self.store.audit("proactive_ungrounded", f"{detail} | {draft[:40]}")
+                LOG.info("🚫 主动草稿疑似编造，已丢弃：%s", detail)
+            elif code == "taboo":
+                self.store.audit("proactive_blocked_taboo", draft[:100])
+                LOG.info("🚫 主动草稿踩到人设禁区，已丢弃")
+            elif code == "too_similar":
+                self.store.audit("proactive_dedupe_blocked", draft[:60])
+        except Exception:
+            pass
+
     def _call_sender_once(self, draft: str, send_id: str) -> dict:
-        """按调用前签名适配，至多调用一次发送适配器（CO-R12-004）。
+        """按调用前签名适配，至多调用一次发送适配器（CO-R12-004 / R14）。
 
         调用期 TypeError/任意异常 = 结果不明，返回待核对结构，绝不二次调用；
         只有签名确实不接受 _send_id/to_name 时才在调用前剔除该参数。
@@ -968,7 +1035,15 @@ class ProactiveEngine:
             LOG.debug("主动保底占位更新失败: %r", e)
 
     def tick(self) -> dict:
-        """被周期性调用。返回本次决策结果（便于测试与观测）。"""
+        """被周期性调用。返回本次决策结果（便于测试与观测）。
+
+        R14（CO-R13-003..006）：
+          · 一个 SQLite 事务内原子取得 (联系人, 当日) 发生权与全局额度位，仅赢家进入决定/提交；
+          · 状态机 reserved → submitting → {sent/queued/deferred/hold/dry_run/retry}，
+            所有转移核 (state, claim_token) CAS；异常路径释放预占，避免永久 reserved；
+          · 模型草稿与有界安全候选走同一校验函数；校验器异常停止本轮零适配器调用；
+          · 最终整形后再次校验最终发送体；已确认正文冻结，按真实回执时间记确认日额度。
+        """
         try:
             from bridge import business as _biz
             if bool((self.cfg.get("business") or {}).get("enabled")) and \
@@ -994,219 +1069,262 @@ class ProactiveEngine:
                     "reason": f"距上次模型判断 {int(now_ts - self._last_decide)}s"}
         self._last_decide = now_ts
 
-        day = time.strftime("%Y-%m-%d", time.localtime(int(sig.get("now") or now_ts)))
-        try:
-            existing = self.store.proactive_get_daily(self.target, day)
-        except Exception:
-            existing = None
-        _est = str((existing or {}).get("state") or "")
-        if _est in ("sent", "answered", "hold", "queued", "deferred", "reserved"):
-            return {"sent": False, "stage": "gate", "reason": "occurrence:" + _est}
-        attempt = int((existing or {}).get("attempts") or 0) + 1
+        now_i = int(sig.get("now") or now_ts)
+        day = time.strftime("%Y-%m-%d", time.localtime(now_i))
         occurrence_id = f"{self.target}:{day}"
-        if _est in ("dry_run", "expired", "cancelled", "retry", "blocked", ""):
-            send_id = str((existing or {}).get("send_id") or "")
-            if not send_id:
-                send_id = f"{self.target}:pro:{day}:{uuid4().hex[:8]}"
-            if not existing:
-                if hasattr(self.store, "proactive_reserve_daily"):
-                    try:
-                        resv, created = self.store.proactive_reserve_daily(
-                            self.target, day, occurrence_id, send_id)
-                        send_id = str(resv.get("send_id") or send_id)
-                    except Exception as e:
-                        LOG.warning("主动保底占位失败: %r", e)
-                        return {"sent": False, "stage": "reserve", "reason": "reserve_failed"}
+        acq = {"acquired": True, "token": "",
+               "send_id": f"{self.target}:pro:{day}:{uuid4().hex[:8]}", "attempt": 1}
+        if hasattr(self.store, "proactive_acquire_daily"):
+            try:
+                acq = self.store.proactive_acquire_daily(
+                    self.target, day, occurrence_id,
+                    max_total=int(self.max_per_day_total), now=now_i)
+            except Exception as e:
+                LOG.warning("主动发生权取得异常: %r", e)
+                return {"sent": False, "stage": "reserve", "reason": "acquire_failed"}
+            if not acq.get("acquired"):
+                rsn = str(acq.get("reason") or "not_acquired")
+                return {"sent": False, "stage": "occurrence", "reason": rsn,
+                        "detail": acq.get("detail", "")}
+        token = str(acq.get("token") or "")
+        send_id = str(acq.get("send_id") or f"{self.target}:pro:{day}:{uuid4().hex[:8]}")
+        attempt = int(acq.get("attempt") or 1)
+
+        def _rel(to_state: str, reason: str = "", retry_after: int = 0, **kw) -> bool:
+            try:
+                if token and hasattr(self.store, "proactive_release_daily"):
+                    return bool(self.store.proactive_release_daily(
+                        self.target, day, token, state=to_state, reason=reason,
+                        retry_after=retry_after, now=now_i))
+            except Exception as e:
+                LOG.debug("主动预占释放失败: %r", e)
+            try:
+                self._mark_daily(day, state=to_state, reason=reason, retry_after=retry_after)
+            except Exception:
+                pass
+            return False
+
+        def _trans(from_state: str, to_state: str, **kw) -> bool:
+            try:
+                if token and hasattr(self.store, "proactive_transition_daily"):
+                    return bool(self.store.proactive_transition_daily(
+                        self.target, day, token=token, from_state=from_state,
+                        to_state=to_state, now=now_i, **kw))
+            except Exception as e:
+                LOG.debug("主动状态转移失败: %r", e)
+            return False
+
+        retry_at = int(time.time()) + max(60, int(MIN_DECIDE_INTERVAL))
+        try:
+            draft = ""
+            source = ""
+            topic = ""
+            decision_reason = ""
+            fallback_kind = ""
+            pool = sig.get("topic_pool") or []
+            if pool:
+                d = self.decide(sig)
+                if not isinstance(d, dict):
+                    d = {}
+                if d.get("_parse_error"):
+                    self.store.audit("proactive_decide_error",
+                                     f"chat={self.target} {str(d.get('_parse_error'))[:80]}")
+                    fallback_kind = "decide_parse_error"
+                elif not d.get("should_send"):
+                    self.store.audit("proactive_declined",
+                                     f"chat={self.target} sent_today={sig.get('sent_today')} "
+                                     f"reason={str(d.get('reason') or '')[:80]}")
+                    fallback_kind = "model_declined"
                 else:
-                    # 轻量替身/旧 Store 无预占表：仍按一次调用契约继续，不阻断保底。
-                    self._mem_daily = getattr(self, "_mem_daily", {})
-                    self._mem_daily[(self.target, day)] = "reserved"
-            self._mark_daily(day, state="reserved", send_id=send_id, reason="",
-                             retry_after=0, inc_attempts=True)
-        else:
-            send_id = f"{self.target}:pro:{day}:{uuid4().hex[:8]}"
-            self._mark_daily(day, state="reserved", send_id=send_id, reason="",
-                             retry_after=0, inc_attempts=True)
-
-        # 选择草稿：模型（有话题池时）→ 拒发/解析失败/空话题走确定性安全保底
-        draft = ""
-        source = ""
-        topic = ""
-        decision_reason = ""
-        fallback_kind = ""
-        pool = sig.get("topic_pool") or []
-        if pool:
-            d = self.decide(sig)
-            if d.get("_parse_error"):
-                self.store.audit("proactive_decide_error",
-                                 f"chat={self.target} {str(d.get('_parse_error'))[:80]}")
-                fallback_kind = "decide_parse_error"
-            elif not d.get("should_send"):
-                self.store.audit("proactive_declined",
-                                 f"chat={self.target} sent_today={sig.get('sent_today')} "
-                                 f"reason={str(d.get('reason') or '')[:80]}")
-                fallback_kind = "model_declined"
+                    draft = str(d.get("draft") or "").strip()
+                    source = str(d.get("source") or "").strip()
+                    topic = str(d.get("topic") or "").strip()
+                    decision_reason = str(d.get("reason") or "")
             else:
-                draft = (d.get("draft") or "").strip()
-                source = str(d.get("source") or "").strip()
-                topic = str(d.get("topic") or "").strip()
-                decision_reason = str(d.get("reason") or "")
-        else:
-            self.store.audit("proactive_empty_topic", f"chat={self.target} reason=no_new_topic")
-            fallback_kind = "empty_topic"
+                self.store.audit("proactive_empty_topic", f"chat={self.target} reason=no_new_topic")
+                fallback_kind = "empty_topic"
 
-        used_fallback = False
-        if not draft:
-            fb = self._fallback_draft(sig, attempt=attempt)
-            if not fb:
-                retry_at = int(time.time()) + max(60, int(MIN_DECIDE_INTERVAL))
-                self._mark_daily(day, state="retry", reason="no_safe_fallback",
-                                 retry_after=retry_at)
+            def _anchor_for(src: str) -> str:
+                src = str(src or "").strip()
+                anchor = (self._pool_map.get(src) or {}).get("anchor") or src
+                if sig.get("weather"):
+                    anchor = anchor + "\n" + str(sig.get("weather") or "")
+                return anchor
+
+            chosen = None
+            first_code = ""
+            first_reason = ""
+            if draft:
+                ok_v, code_v, detail_v = self._validate_draft(
+                    draft, source or topic, sig, _anchor_for(source or topic))
+                if code_v == "validator_error":
+                    _rel("retry", reason=("validator_error:" + detail_v)[:120], retry_after=retry_at)
+                    self.store.audit("proactive_validator_error",
+                                     f"chat={self.target} draft {detail_v[:100]}")
+                    return {"sent": False, "stage": "validator_error",
+                            "reason": "validator_unavailable:" + detail_v[:80],
+                            "send_id": send_id}
+                if ok_v:
+                    chosen = (draft, source, topic, False, decision_reason)
+                else:
+                    first_code, first_reason = code_v, detail_v
+                    self._audit_validation_block(code_v, detail_v, draft)
+                    fallback_kind = fallback_kind or code_v
+            if chosen is None:
+                for cand in self._fallback_candidates(sig, attempt):
+                    ok_v, code_v, detail_v = self._validate_draft(
+                        cand, "fallback", sig, _anchor_for("fallback"))
+                    if code_v == "validator_error":
+                        _rel("retry", reason=("validator_error:" + detail_v)[:120],
+                             retry_after=retry_at)
+                        self.store.audit("proactive_validator_error",
+                                         f"chat={self.target} fallback {detail_v[:100]}")
+                        return {"sent": False, "stage": "validator_error",
+                                "reason": "validator_unavailable:" + detail_v[:80],
+                                "send_id": send_id}
+                    if ok_v:
+                        chosen = (cand, "fallback", "fallback", True,
+                                  "daily_floor:" + (fallback_kind or "fallback"))
+                        break
+                    if not first_code:
+                        first_code, first_reason = code_v, detail_v
+                    self._audit_validation_block(code_v, detail_v, cand)
+            if chosen is None:
+                last_code = first_code or "no_safe_candidate"
+                _rel("retry", reason=("no_safe_candidate:" + last_code)[:120],
+                     retry_after=retry_at)
                 self.store.audit("proactive_floor_retry",
                                  f"chat={self.target} kind={fallback_kind or 'empty'} "
-                                 f"next_at={retry_at}")
+                                 f"reason={last_code} next_at={retry_at}")
                 return {"sent": False, "stage": "retry_scheduled",
-                        "reason": "no_safe_fallback", "next_at": retry_at,
-                        "send_id": send_id}
-            draft = fb
-            source = "fallback"
-            topic = "fallback"
-            decision_reason = "daily_floor:" + (fallback_kind or "fallback")
-            used_fallback = True
-            self.store.audit("proactive_fallback_selected",
-                             f"chat={self.target} kind={fallback_kind or 'fallback'} "
-                             f"draft={draft[:60]}")
+                        "reason": first_reason or last_code, "code": last_code,
+                        "next_at": retry_at, "send_id": send_id}
+            draft, source, topic, used_fallback, decision_reason = chosen
+            if used_fallback:
+                self.store.audit("proactive_fallback_selected",
+                                 f"chat={self.target} kind={fallback_kind or 'fallback'} "
+                                 f"draft={draft[:60]}")
 
-        _rec20 = self._confirmed_recent(limit=20)
-        draft = self._fix_opener(draft, _rec20)
-        if self._too_similar(draft, _rec20):
-            self._mark_daily(day, state="retry", reason="too_similar",
-                             retry_after=int(time.time()) + max(60, int(MIN_DECIDE_INTERVAL)))
-            self.store.audit("proactive_floor_retry",
-                             f"chat={self.target} kind=dedupe next_at="
-                             f"{int(time.time()) + max(60, int(MIN_DECIDE_INTERVAL))}")
-            return {"sent": False, "stage": "dedupe", "reason": "内容与近期主动消息过于相似",
-                    "send_id": send_id}
-
-        if self._tags_blocked((source or "") + " " + draft):
-            self._mark_daily(day, state="retry", reason="tags_cooling",
-                             retry_after=int(time.time()) + max(60, int(MIN_DECIDE_INTERVAL)))
-            return {"sent": False, "stage": "dedupe_tag", "reason": "话题标签在冷却期内",
-                    "send_id": send_id}
-
-        if self._topic_blocked(draft):
-            self.store.audit("proactive_blocked_taboo", draft[:100])
-            self._mark_daily(day, state="retry", reason="taboo",
-                             retry_after=int(time.time()) + max(60, int(MIN_DECIDE_INTERVAL)))
-            LOG.info("🚫 主动草稿踩到人设禁区，已丢弃")
-            return {"sent": False, "stage": "taboo", "reason": "人设禁区",
-                    "send_id": send_id}
-
-        try:
-            from bridge.topics import draft_grounded
-            src = str(source or "").strip()
-            anchor = (self._pool_map.get(src) or {}).get("anchor") or src
-            if sig.get("weather"):
-                anchor = anchor + "\n" + str(sig.get("weather") or "")
-            ok_g, why_g = draft_grounded(draft, anchor, facts=sig.get("weather_facts"),
-                                         now=sig.get("now"))
-            if not ok_g:
-                self.store.audit("proactive_ungrounded", f"{why_g} | {draft[:40]}")
-                LOG.info("🚫 主动草稿疑似编造，已丢弃：%s", why_g)
-                self._mark_daily(day, state="retry", reason="ungrounded:" + str(why_g)[:60],
-                                 retry_after=int(time.time()) + max(60, int(MIN_DECIDE_INTERVAL)))
-                return {"sent": False, "stage": "ungrounded", "reason": why_g,
-                        "send_id": send_id}
-        except Exception as e:
-            LOG.debug("落地校验异常（放行）: %r", e)
-
-        try:
-            from bridge.brain import _apply_profile_style
-            _persona = self.brain.persona_for(self.target) if getattr(self, "brain", None) else {}
-            draft = _apply_profile_style(draft, _persona)
-        except Exception as e:
-            LOG.debug("主动消息人格整形失败（保留草稿）: %r", e)
-
-        res = self._call_sender_once(draft, send_id)
-        _deferred = (bool(res.get("deferred")) or bool(res.get("queued"))
-                     or str(res.get("reason") or "").startswith("defer:"))
-        _dry = bool(res.get("dry_run"))
-        _exc = res.get("__exception__")
-        _hold = (bool(_exc) or bool(res.get("unknown")) or bool(res.get("review"))
-                 or bool(res.get("presubmit_blocked"))
-                 or str(res.get("hold_state") or "") in ("unknown", "blocked", "draft-left"))
-        if _dry:
-            row_id = self._log_row(
-                source or topic or "fallback", draft, topic_key=self._norm_topic(topic or source or "fallback"),
-                expires_at=int(time.time()) + int(self.topic_max_age_days * 86400),
-                status="dry_run", chat_id=self.target, send_id=send_id)
-            self._mark_daily(day, state="dry_run", row_id=row_id, reason="dry_run")
-            self.store.audit("proactive_dry_run", f"chat={self.target} send_id={send_id}")
-            return {"sent": False, "dry_run": True, "stage": "dry_run", "text": draft,
-                    "reason": "dry_run", "send_id": send_id}
-        if _deferred and not res.get("ok"):
-            row_id = self._log_row(
-                source or topic or "fallback", draft, topic_key=self._norm_topic(topic or source or "fallback"),
-                expires_at=int(time.time()) + int(self.topic_max_age_days * 86400),
-                status="deferred", chat_id=self.target, send_id=send_id)
-            self._mark_daily(day, state="deferred", row_id=row_id, reason="deferred")
-            LOG.info("⏸ 主动消息已排队（%s）: %s", res.get("reason"), draft[:80])
-            return {"sent": False, "deferred": True, "queued": True, "text": draft,
-                    "reason": res.get("reason"), "send_id": send_id}
-        if _hold:
-            row_id = self._log_row(
-                source or topic or "fallback", draft, topic_key=self._norm_topic(topic or source or "fallback"),
-                expires_at=int(time.time()) + int(self.topic_max_age_days * 86400),
-                status="hold", chat_id=self.target, send_id=send_id)
-            self._mark_daily(day, state="hold", row_id=row_id,
-                             reason=str(res.get("reason") or "unknown")[:120])
-            self.store.audit("proactive_send_hold",
-                             f"chat={self.target} send_id={send_id} "
-                             f"reason={str(res.get('reason') or 'unknown')[:100]}")
-            return {"sent": False, "hold": True, "stage": "hold", "text": draft,
-                    "reason": str(res.get("reason") or "unknown"), "send_id": send_id}
-        if not res.get("ok"):
-            row_id = self._log_row(
-                source or topic or "fallback", draft, topic_key=self._norm_topic(topic or source or "fallback"),
-                expires_at=int(time.time()) + int(self.topic_max_age_days * 86400),
-                status="hold", chat_id=self.target, send_id=send_id)
-            self._mark_daily(day, state="hold", row_id=row_id,
-                             reason=str(res.get("reason") or "send_failed")[:120])
-            self.store.audit("proactive_send_hold",
-                             f"chat={self.target} send_id={send_id} "
-                             f"reason={str(res.get('reason') or 'send_failed')[:100]}")
-            return {"sent": False, "stage": "send", "reason": res.get("reason"),
-                    "send_id": send_id}
-
-        # 已确认发送
-        src_name = str(source or "").strip()
-        key_src = src_name if (src_name and src_name not in ("新话题", "fallback")) else (topic or draft)
-        topic_key = self._norm_topic(key_src)
-        try:
-            item = self._pool_map.get(src_name) or self._pool_map.get(str(topic or ""))
-            if item and self.topics is not None:
-                self.topics.mark_asked(item)
-            if src_name != "fallback":
-                self._bump_src(str((item or {}).get("source") or "fresh"))
-        except Exception as e:
-            LOG.debug("话题账本写入失败: %r", e)
-        _send_id = str(res.get("send_id") or send_id)
-        row_id = self._log_row(
-            src_name or topic or "fallback", draft, topic_key=topic_key,
-            expires_at=int(time.time()) + int(self.topic_max_age_days * 86400),
-            status="sent", chat_id=self.target, send_id=_send_id)
-        self._mark_daily(day, state="sent", send_id=_send_id, row_id=row_id, reason="")
-        if (not res.get("segments_recorded") and not res.get("deduped")
-                and hasattr(self.store, "confirm_send_segment")):
+            # 最终整形后再次校验最终发送体（事实内容必须保持一致）
+            final = draft
             try:
-                self.store.confirm_send_segment(
-                    send_id=_send_id, seq=0, msg_key=_send_id,
-                    chat_id=self.target, content=draft)
+                from bridge.brain import _apply_profile_style
+                _persona = self.brain.persona_for(self.target) if getattr(self, "brain", None) else {}
+                final = _apply_profile_style(draft, _persona)
             except Exception as e:
-                LOG.debug("主动消息兼容确认失败: %r", e)
-        LOG.info("👋 主动消息已发送: %s", draft[:80])
-        return {"sent": True, "text": draft, "reason": decision_reason,
-                "send_id": _send_id, "fallback": used_fallback}
+                LOG.debug("主动消息人格整形失败（保留草稿）: %r", e)
+            final = str(final or draft).strip()
+            if final != draft:
+                ok_f, code_f, detail_f = self._validate_draft(
+                    final, source or topic, sig, _anchor_for(source or topic))
+                if code_f == "validator_error":
+                    _rel("retry", reason=("validator_error:" + detail_f)[:120],
+                         retry_after=retry_at)
+                    self.store.audit("proactive_validator_error",
+                                     f"chat={self.target} final {detail_f[:100]}")
+                    return {"sent": False, "stage": "validator_error",
+                            "reason": "validator_unavailable:" + detail_f[:80],
+                            "send_id": send_id}
+                if not ok_f:
+                    self._audit_validation_block(code_f, detail_f, final)
+                    _rel("retry", reason=("post_style_" + code_f)[:120], retry_after=retry_at)
+                    return {"sent": False, "stage": "post_style_blocked",
+                            "reason": detail_f or code_f, "send_id": send_id}
+            draft = final
+
+            # 提交边界：CAS reserved → submitting；未取得令牌转移者绝不调用适配器
+            if token and hasattr(self.store, "proactive_begin_submit"):
+                try:
+                    began = bool(self.store.proactive_begin_submit(
+                        self.target, day, token=token, now=now_i))
+                except Exception as e:
+                    LOG.warning("进入提交边界失败: %r", e)
+                    began = False
+                if not began:
+                    return {"sent": False, "stage": "occurrence",
+                            "reason": "occurrence:canceled_before_submit", "send_id": send_id}
+
+            res = self._call_sender_once(draft, send_id)
+            _queued = (bool(res.get("queued")) or bool(res.get("deferred"))
+                       or str(res.get("reason") or "").startswith("defer:"))
+            _dry = bool(res.get("dry_run"))
+            _exc = res.get("__exception__")
+            _hold = (bool(_exc) or bool(res.get("unknown")) or bool(res.get("review"))
+                     or bool(res.get("presubmit_blocked"))
+                     or str(res.get("hold_state") or "") in ("unknown", "blocked", "draft-left"))
+
+            def _log_row(status: str, sid: str, **kw) -> int:
+                return self._log_row(
+                    source or topic or "fallback", draft,
+                    topic_key=self._norm_topic(topic or source or "fallback"),
+                    expires_at=int(time.time()) + int(self.topic_max_age_days * 86400),
+                    status=status, chat_id=self.target, send_id=sid, **kw)
+
+            if _dry:
+                row_id = _log_row("dry_run", send_id)
+                _trans("submitting", "dry_run", reason="dry_run", row_id=row_id)
+                self.store.audit("proactive_dry_run", f"chat={self.target} send_id={send_id}")
+                return {"sent": False, "dry_run": True, "stage": "dry_run", "text": draft,
+                        "reason": "dry_run", "send_id": send_id, "fallback": used_fallback}
+            if _queued:
+                # ok=true 且 queued=true 属矛盾/未确认返回：只记待投递，不记已发、不占额度
+                q_state = "queued" if (res.get("queued") or res.get("ok")) else "deferred"
+                row_id = _log_row("deferred", send_id)
+                _trans("submitting", q_state, reason=str(res.get("reason") or "queued")[:120],
+                       row_id=row_id)
+                LOG.info("⏸ 主动消息待投递（%s）: %s", res.get("reason"), draft[:80])
+                return {"sent": False, "deferred": True, "queued": True, "unconfirmed": True,
+                        "stage": "queued", "text": draft, "reason": res.get("reason"),
+                        "send_id": send_id, "fallback": used_fallback}
+            if _hold or not res.get("ok"):
+                why_h = str(res.get("reason") or ("unknown" if _hold else "send_failed"))
+                row_id = _log_row("hold", send_id)
+                _trans("submitting", "hold", reason=why_h[:120], row_id=row_id)
+                self.store.audit("proactive_send_hold",
+                                 f"chat={self.target} send_id={send_id} reason={why_h[:100]}")
+                return {"sent": False, "hold": True, "stage": "hold", "text": draft,
+                        "reason": why_h, "send_id": send_id, "fallback": used_fallback}
+
+            _send_id = str(res.get("send_id") or send_id)
+            conf_ts = 0
+            try:
+                if hasattr(self.store, "proactive_receipt_ts"):
+                    conf_ts = int(self.store.proactive_receipt_ts(_send_id) or 0)
+            except Exception:
+                conf_ts = 0
+            if conf_ts <= 0:
+                conf_ts = int(time.time())
+            src_name = str(source or "").strip()
+            key_src = src_name if (src_name and src_name not in ("新话题", "fallback")) else (topic or draft)
+            topic_key = self._norm_topic(key_src)
+            try:
+                item = self._pool_map.get(src_name) or self._pool_map.get(str(topic or ""))
+                if item and self.topics is not None:
+                    self.topics.mark_asked(item)
+                if src_name != "fallback":
+                    self._bump_src(str((item or {}).get("source") or "fresh"))
+            except Exception as e:
+                LOG.debug("话题账本写入失败: %r", e)
+            row_id = _log_row("sent", _send_id, confirmed_at=conf_ts, occurrence_day=day)
+            _trans("submitting", "sent", send_id=_send_id, reason="", confirmed_at=conf_ts,
+                   row_id=row_id, content=draft)
+            if (not res.get("segments_recorded") and not res.get("deduped")
+                    and hasattr(self.store, "confirm_send_segment")):
+                try:
+                    self.store.confirm_send_segment(
+                        send_id=_send_id, seq=0, msg_key=_send_id,
+                        chat_id=self.target, content=draft, ts=conf_ts)
+                except Exception as e:
+                    LOG.debug("主动消息兼容确认失败: %r", e)
+            LOG.info("👋 主动消息已发送: %s", draft[:80])
+            return {"sent": True, "text": draft, "reason": decision_reason,
+                    "send_id": _send_id, "fallback": used_fallback}
+        except Exception as e:
+            LOG.warning("主动 tick 未预期异常: %r", e)
+            _rel("retry", reason=("tick_exception:" + type(e).__name__)[:120],
+                 retry_after=retry_at)
+            return {"sent": False, "stage": "error",
+                    "reason": "tick_exception:" + type(e).__name__, "send_id": send_id}
 
 
 if __name__ == "__main__":

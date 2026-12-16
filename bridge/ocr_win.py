@@ -261,52 +261,154 @@ def _confidence(lines: list[str], *, corroborated: bool = False) -> float:
     return 1.0 if corroborated else 0.0
 
 
-_FRAME_PATH: str | None = None
+import inspect as _inspect
+import tempfile as _tempfile
+import threading as _threading
+
+# R14（CO-R13-002）：删除进程级共享帧指针。每次 visible_title_result 调用显式持有
+# 本次请求自己的父帧路径（局部变量），并显式传给 _capture_title_ocr / _title_oc_fallback /
+# _capture_box_ocr。这里仅保留一个**线程/请求局部**的只读兼容视图：旧探针/旧调用方读
+# `ocr_win._FRAME_PATH` 时通过 PEP 562 __getattr__ 返回当前线程本次请求的帧路径，
+# 并发请求互不共享，也不会被其他请求覆盖。
+_REQ = _threading.local()
+
+
+def __getattr__(name):
+    if name == "_FRAME_PATH":
+        return getattr(_REQ, "frame_path", None)
+    raise AttributeError(name)
 
 
 def _grab_frame_file(box: tuple[int, int, int, int]) -> str | None:
-    """抓取一次标题裁剪区的单帧 PNG；多变体 OCR 都对这同一帧做预处理，
-    避免多个变体跨帧读到切换前后的不同会话标题（CO-R12-002 同帧互证）。"""
+    """抓取一次指定矩形（父帧）的 PNG 快照；失败返回 None（调用方必须 fail closed）。"""
+    tmp = None
     try:
         from PIL import ImageGrab
-        import tempfile
         img = ImageGrab.grab(bbox=box)
-        fd, p = tempfile.mkstemp(suffix=".png")
-        os.close(fd)
-        img.save(p)
-        return p
+        try:
+            fd, p = _tempfile.mkstemp(suffix=".png")
+            os.close(fd)
+            tmp = p
+            img.save(p)
+            return p
+        finally:
+            try:
+                img.close()
+            except Exception:
+                pass
+    except Exception:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        return None
+
+
+def _fallback_box(win_rect, *, top_px: int = 64,
+                  pane_left: int | None = None) -> tuple[int, int, int, int] | None:
+    """短名后备 OCR 的扩展裁剪区（含左侧图标）；主路径与后备共用同一父帧。"""
+    l, t, r, b = (int(x) for x in win_rect)
+    if pane_left is None:
+        return None
+    box = (max(l, int(pane_left) - 100), min(b - 1, t + 28), r,
+           min(b, t + max(84, int(top_px) + 20)))
+    if box[2] - box[0] < 80 or box[3] - box[1] < 20:
+        return None
+    return box
+
+
+def _crop_from_frame(frame_path: str, box, frame_rect):
+    """从本次请求的父帧 PNG 裁剪 box 区域，返回 RGB 图像；失败返回 None。"""
+    from PIL import Image
+    try:
+        with Image.open(frame_path) as src:
+            src.load()
+            base = src.convert("RGB")
+        if frame_rect is None:
+            return base
+        dx0 = int(box[0]) - int(frame_rect[0])
+        dy0 = int(box[1]) - int(frame_rect[1])
+        dx1 = dx0 + (int(box[2]) - int(box[0]))
+        dy1 = dy0 + (int(box[3]) - int(box[1]))
+        try:
+            return base.crop((max(0, dx0), max(0, dy0),
+                              min(base.width, dx1), min(base.height, dy1)))
+        finally:
+            try:
+                base.close()
+            except Exception:
+                pass
     except Exception:
         return None
 
 
-def _capture_title_ocr(box: tuple[int, int, int, int], scale: int,
-                       mode: str = "rgb") -> dict:
-    from PIL import ImageGrab
-    if _FRAME_PATH:
-        from PIL import Image
-        img = Image.open(_FRAME_PATH).convert("RGB")
-    else:
-        img = ImageGrab.grab(bbox=box).convert("RGB")
-    if mode == "auto":
-        from PIL import ImageOps
-        img = ImageOps.autocontrast(img.convert("L")).convert("RGB")
-    elif mode == "invert":
-        from PIL import ImageOps
-        img = ImageOps.invert(img.convert("RGB"))
-    else:
-        img = img.convert("RGB")
-    if scale > 1:
-        img = img.resize((img.width * scale, img.height * scale))
-    import tempfile
-    fd, p = tempfile.mkstemp(suffix=".png")
-    os.close(fd)
+def _accepts_frame_param(fn) -> bool:
+    """真实实现接受显式 frame_path/frame_rect 或 **kwargs；旧版三参数替身桩走兼容调用。"""
+    target = fn
+    se = getattr(fn, "side_effect", None)
+    if callable(se):
+        target = se
     try:
-        img.save(p)
-        return _run(p)
+        sig = _inspect.signature(target)
+    except (TypeError, ValueError):
+        return True
+    for p in sig.parameters.values():
+        if p.kind == p.VAR_KEYWORD:
+            return True
+        if p.name in ("frame_path", "frame_rect") or p.name in ("frame",):
+            return True
+    return False
+
+
+def _capture_title_ocr(box: tuple[int, int, int, int], scale: int,
+                       mode: str = "rgb", *, frame_path: str | None = None,
+                       frame_rect: tuple[int, int, int, int] | None = None) -> dict:
+    """对本次请求父帧中的标题区做预处理 + OCR；不再自行抓屏。"""
+    if not frame_path:
+        return {"ok": False, "error": "frame_required"}
+    img = _crop_from_frame(frame_path, box, frame_rect)
+    if img is None:
+        return {"ok": False, "error": "frame_load_failed"}
+    if img.width <= 0 or img.height <= 0:
+        try:
+            img.close()
+        except Exception:
+            pass
+        return {"ok": False, "error": "frame_empty"}
+    try:
+        from PIL import ImageOps
+        base = img
+        if mode == "auto":
+            img = ImageOps.autocontrast(base.convert("L")).convert("RGB")
+        elif mode == "invert":
+            rgb = base.convert("RGB")
+            try:
+                img = ImageOps.invert(rgb)
+            finally:
+                rgb.close()
+        else:
+            img = base.convert("RGB")
+        if img is not base:
+            base.close()
+        if scale > 1:
+            scaled = img.resize((img.width * scale, img.height * scale))
+            img.close()
+            img = scaled
+        fd, p = _tempfile.mkstemp(suffix=".png")
+        os.close(fd)
+        try:
+            img.save(p)
+            return _run(p)
+        finally:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
     finally:
         try:
-            os.remove(p)
-        except OSError:
+            img.close()
+        except Exception:
             pass
 
 
@@ -363,31 +465,50 @@ def _run_boxes(img_path: str, timeout: float = _TIMEOUT) -> dict:
         if ln.startswith("RESULT:"):
             try:
                 return json.loads(ln[7:])
-            except Exception:  
+            except Exception:
                 return {"ok": False, "error": "bad-json"}
     return {"ok": False, "error": "no-result"}
 
 
 def _capture_box_ocr(box, scale: int, *, binarize: int | None = None,
-                     min_x: float | None = None) -> list[str]:
-    """抓窗口标题带并按 x 过滤词框：单字拉丁标题（如 M）只有在含左侧图标时
-    Windows OCR 才会出词框，过滤掉聊天窗格左侧的静态图标（x < min_x）后保留标题。"""
-    from PIL import ImageGrab
-    img = ImageGrab.grab(bbox=box)
-    if binarize is not None:
-        img = img.convert("L").point(lambda p: 255 if p > binarize else 0)
-    if scale != 1:
-        img = img.resize((img.width * scale, img.height * scale))
-    import tempfile
-    fd, p = tempfile.mkstemp(suffix=".png")
-    os.close(fd)
+                     min_x: float | None = None,
+                     frame_path: str | None = None,
+                     frame_rect: tuple[int, int, int, int] | None = None) -> list[str]:
+    """从**本次请求的父帧**裁剪标题带并按 x 过滤词框；不再自行抓屏（无帧返回空）。"""
+    if not frame_path:
+        return []
+    img = _crop_from_frame(frame_path, box, frame_rect)
+    if img is None:
+        return []
+    if img.width <= 0 or img.height <= 0:
+        try:
+            img.close()
+        except Exception:
+            pass
+        return []
     try:
-        img.save(p)
-        res = _run_boxes(p)
+        if binarize is not None:
+            b = img.convert("L").point(lambda p: 255 if p > binarize else 0)
+            img.close()
+            img = b
+        if scale != 1:
+            scaled = img.resize((img.width * scale, img.height * scale))
+            img.close()
+            img = scaled
+        fd, p = _tempfile.mkstemp(suffix=".png")
+        os.close(fd)
+        try:
+            img.save(p)
+            res = _run_boxes(p)
+        finally:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
     finally:
         try:
-            os.remove(p)
-        except OSError:
+            img.close()
+        except Exception:
             pass
     if not res.get("ok"):
         return []
@@ -417,19 +538,21 @@ def _capture_box_ocr(box, scale: int, *, binarize: int | None = None,
     return out
 
 
-def _title_oc_fallback(win_rect, *, top_px: int = 64, pane_left: int | None = None) -> dict:
-    """单字/短拉丁标题的兜底 OCR：扩展标题带含左侧图标，按窗格 x 几何过滤后双通道核验。"""
-    l, t, r, b = (int(x) for x in win_rect)
+def _title_oc_fallback(win_rect, *, top_px: int = 64, pane_left: int | None = None,
+                       frame_path: str | None = None,
+                       frame_rect: tuple[int, int, int, int] | None = None) -> dict:
+    """单字/短拉丁标题的后备 OCR：与主路径使用同一父帧（不再另行抓屏）。"""
     if pane_left is None:
         return {"ok": False, "error": "empty", "lines": [], "corroborated": False}
+    box = _fallback_box(win_rect, top_px=top_px, pane_left=pane_left)
+    if box is None:
+        return {"ok": False, "error": "capture_failed", "lines": [], "corroborated": False}
     try:
-        box = (max(l, int(pane_left) - 100), min(b - 1, t + 28), r,
-               min(b, t + max(84, int(top_px) + 20)))
-        if box[2] - box[0] < 80 or box[3] - box[1] < 20:
-            return {"ok": False, "error": "capture_failed", "lines": [], "corroborated": False}
         min_x = int(pane_left) - 6
-        l1 = _capture_box_ocr(box, 4, binarize=100, min_x=min_x)
-        l2 = _capture_box_ocr(box, 8, binarize=None, min_x=min_x)
+        l1 = _capture_box_ocr(box, 4, binarize=100, min_x=min_x,
+                              frame_path=frame_path, frame_rect=frame_rect)
+        l2 = _capture_box_ocr(box, 8, binarize=None, min_x=min_x,
+                              frame_path=frame_path, frame_rect=frame_rect)
         if l1 and l2 and [norm(x) for x in l1] == [norm(x) for x in l2]:
             return {"ok": True, "lines": l1, "corroborated": True}
         if l1:
@@ -437,7 +560,7 @@ def _title_oc_fallback(win_rect, *, top_px: int = 64, pane_left: int | None = No
         if l2:
             return {"ok": True, "lines": l2, "corroborated": False}
         return {"ok": False, "error": "empty", "lines": [], "corroborated": False}
-    except Exception:  
+    except Exception:
         return {"ok": False, "error": "exception", "lines": [], "corroborated": False}
 
 
@@ -446,14 +569,13 @@ def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
                          allow_member_count: bool = False) -> dict:
     """只对窗口顶部标题条做 OCR，返回 {ok,error,lines,text,confidence,corroborated}。
 
-    R13（CO-R12-002）：
-      · 同一帧来源：整次校验只抓一次标题裁剪区 PNG，5 个预处理变体（scale 2/3 ×
-        rgb/auto/invert）都读这同一帧，避免跨帧焦点切换导致"相互佐证"；
-      · 冲突/不可证一律 fail closed：只有主读法 ≥2 票、且不存在另一个 ≥2 票的
-        不相容读法时才算 corroborated（confidence=1.0）；2 票对 3 票的冲突、或
-        所有读法互不一致 → ok=False/error=title_conflict、confidence=0；
-      · expect 只供调用方核对，不再用于挑选少数派读法；
-      · 安全容错限定为词内 l/I/1 与目标注音 ㄚ 单向 Y（见 _match_key/matches）。
+    R14（CO-R13-002）：
+      · 本次请求只抓**一张父帧**（覆盖主标题裁剪与短名后备裁剪的并集），主路径 5 个
+        预处理变体与后备 OCR 都从这一张父帧派生；帧路径是本次调用的局部变量并显式
+        传参，不再有进程级共享指针，并发请求互不串帧；
+      · 抓帧失败立即返回 capture_failed：零变体调用、零后备抓屏、零后续原生抓屏；
+      · 主读法需 ≥2 票且不存在另一个 ≥2 票的不相容读法，否则 title_conflict/unproven；
+      · 所有临时文件与图像对象按请求关闭/删除。
     """
     base = {"ok": False, "error": "", "lines": [], "text": "", "confidence": 0.0,
             "corroborated": False}
@@ -462,39 +584,50 @@ def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
         import PIL  # noqa: F401
     except Exception:
         return {**base, "error": "unavailable"}
-    global _FRAME_PATH
     frame_path = None
     try:
         l, t, r, b = win32gui.GetWindowRect(hwnd)
         if r - l < 200 or b - t < 120:
             return {**base, "error": "capture_failed"}
-        box = title_crop_box((l, t, r, b), top_px=top_px, pane_left=pane_left)
-        if box[2] - box[0] < 80:
+        main_box = title_crop_box((l, t, r, b), top_px=top_px, pane_left=pane_left)
+        if main_box[2] - main_box[0] < 80:
             return {**base, "error": "capture_failed"}
+        fb_box = _fallback_box((l, t, r, b), top_px=top_px, pane_left=pane_left)
+        parent = main_box
+        if fb_box is not None:
+            parent = (min(main_box[0], fb_box[0]), min(main_box[1], fb_box[1]),
+                      max(main_box[2], fb_box[2]), max(main_box[3], fb_box[3]))
+        parent = (max(int(l), parent[0]), max(int(t), parent[1]),
+                  min(int(r), parent[2]), min(int(b), parent[3]))
+        frame_path = _grab_frame_file(parent)
+        if not frame_path:
+            return {**base, "error": "capture_failed", "frame_captured": False}
+        _REQ.frame_path = frame_path
         sc = int(scale)
         variants = ((sc, "rgb"), (sc, "auto"), (sc, "invert"),
                     (sc + 1, "rgb"), (sc + 1, "invert"))
-        frame_path = _grab_frame_file(box)
-        _FRAME_PATH = frame_path
+        use_frame = _accepts_frame_param(_capture_title_ocr)
         results = []
         last_err = ""
-        try:
-            for _sc, _mode in variants:
-                try:
-                    res = _capture_title_ocr(box, _sc, mode=_mode)
-                except Exception:
-                    continue
-                if not res.get("ok"):
-                    last_err = str(res.get("error") or "")
-                    continue
-                ls = [str(x) for x in (res.get("lines") or []) if str(x).strip()]
-                key = tuple(norm(x) for x in ls if norm(x))
-                if key:
-                    results.append((key, ls))
-        finally:
-            _FRAME_PATH = None
+        for _sc, _mode in variants:
+            try:
+                if use_frame:
+                    res = _capture_title_ocr(main_box, _sc, mode=_mode,
+                                             frame_path=frame_path, frame_rect=parent)
+                else:
+                    res = _capture_title_ocr(main_box, _sc, mode=_mode)
+            except Exception:
+                continue
+            if not res or not res.get("ok"):
+                last_err = str((res or {}).get("error") or "")
+                continue
+            ls = [str(x) for x in (res.get("lines") or []) if str(x).strip()]
+            key = tuple(norm(x) for x in ls if norm(x))
+            if key:
+                results.append((key, ls))
         if not results:
-            fb = _title_oc_fallback((l, t, r, b), top_px=top_px, pane_left=pane_left)
+            fb = _title_oc_fallback((l, t, r, b), top_px=top_px, pane_left=pane_left,
+                                    frame_path=frame_path, frame_rect=parent)
             if not fb.get("ok"):
                 if last_err == "no-engine":
                     return {**base, "error": "unavailable"}
@@ -524,12 +657,13 @@ def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
     except Exception:
         return {**base, "error": "exception"}
     finally:
-        _FRAME_PATH = None
+        _REQ.frame_path = None
         if frame_path:
             try:
                 os.remove(frame_path)
             except OSError:
                 pass
+
 
 def ocr_window_title(hwnd: int, *, scale: int = 2, top_px: int = 48,
                      pane_left: int | None = None) -> str:
