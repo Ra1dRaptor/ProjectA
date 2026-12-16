@@ -72,10 +72,16 @@ _TIMEOUT = 20.0
 # R12：联系人名含分隔符时，l/I/1 夹在两个汉字之间也只是竖线误读（见 matches）。
 _PUNCT = re.compile(r"[\s\u3000，。！？、,.!?~～…·:：;；'\"“”‘’()（）\[\]【】<>《》\-—_/\\|｜│┃丨︱¦‖]+")
 _TITLE_BAR = re.compile(r"[|｜│┃丨︱¦‖]")
-_CONFUSABLE_BAR = re.compile(r"(?<=[\u4e00-\u9fff])\s*[lI1]\s*(?=[\u4e00-\u9fff])")
-# 拉丁标题 OCR 常把 l/i/1 互认（Lily 读成 LiIy）；注音 ㄚ 常被读成 Y（LVVㄚ → LVVY）。
-_LATIN_FOLD = str.maketrans({"i": "l", "1": "l"})
-_BOPO_FOLD = str.maketrans({"\u311a": "y", "\u3127": "i", "\u3128": "w"})
+# R13（CO-R12-002）：OCR 容错只做安全的辅助归一：
+#   · 标点/竖线分隔符（|｜│┃丨︱¦‖）全部按标点去除；
+#   · 拉丁/数字名**词内** l/I/1 混淆归一（如 Lily↔LiIy、Chos1npm↔ChosInpm），
+#     词首 L/I 是常见不同真实名（Lvy↔Ivy）绝不折叠；
+#   · 目标名含注音 ㄚ/丫 时，允许 OCR 把末尾 Y 读作 ㄚ（LVVㄚ↔LVVY），
+#     反向不启用，避免真实英文名被注音联系人吞并；
+#   · 不再把汉字间 l/I/1 当竖线（张|三 与 张l三 必须区分）。
+_LATIN_INNER = ("l", "i", "1")
+_BOPO_CHARS = ("\u311a", "\u4e2b")
+_BOPO_CANON = "\u311a"
 
 
 def available(force: bool = False) -> bool:
@@ -169,11 +175,23 @@ def _group_title_line(target: str, line: str) -> bool:
     return re.match(pat, s) is not None
 
 
-def _match_key(s: str) -> str:
+def _match_key(s: str, target: str = "") -> str:
+    """安全归一：仅词内 l/i/1 折叠；词首不折叠；目标含注音时单向容忍 Y。"""
     t = norm(s)
-    if re.search(r"[a-z]", t):
-        t = t.translate(_LATIN_FOLD)
-    return t.translate(_BOPO_FOLD)
+    if not t:
+        return ""
+    out = []
+    for i, ch in enumerate(t):
+        prev = t[i - 1] if i > 0 else ""
+        if ch in _LATIN_INNER and prev and prev.isascii() and prev.isalnum():
+            out.append("l")
+        else:
+            out.append(ch)
+    k = "".join(out)
+    tgt = norm(target)
+    if any(b in tgt for b in _BOPO_CHARS):
+        k = k.replace("y", _BOPO_CANON).replace("\u4e2b", _BOPO_CANON)
+    return k
 
 
 def matches(target: str, ocr_text: str, *, allow_member_count: bool = False) -> bool:
@@ -182,19 +200,18 @@ def matches(target: str, ocr_text: str, *, allow_member_count: bool = False) -> 
     只认标题区内某一整行与目标完整标题归一化相等（去空白/标点、统一小写，
     容忍 OCR 字间插空格）。目标名只是标题的一部分（"张三" vs "张三丰"）、
     单字差异、缺字、乱序一律不匹配，调用方据此停止输入并转人工核对。
+    R13：拉丁折叠仅限词内 l/I/1，词首 L/I 区分不同真实名；不再把汉字间
+    l/I/1 当竖线，保证同折叠不同会话在正文写入前被拦下。
     allow_member_count=True（仅 @chatroom 群）时额外接受"群名 + （数字）"成员数后缀。
     """
     t = norm(target)
     if not t:
         return False
-    tk = _match_key(target)
-    t_has_bar = bool(_TITLE_BAR.search(str(target or "")))
+    tk = _match_key(target, target)
     for raw in str(ocr_text or "").splitlines():
         if norm(raw) == t:
             return True
-        if _match_key(raw) == tk:
-            return True
-        if t_has_bar and norm(_CONFUSABLE_BAR.sub("", str(raw))) == t:
+        if _match_key(raw, target) == tk:
             return True
         if allow_member_count and _group_title_line(target, raw):
             return True
@@ -244,10 +261,32 @@ def _confidence(lines: list[str], *, corroborated: bool = False) -> float:
     return 1.0 if corroborated else 0.0
 
 
+_FRAME_PATH: str | None = None
+
+
+def _grab_frame_file(box: tuple[int, int, int, int]) -> str | None:
+    """抓取一次标题裁剪区的单帧 PNG；多变体 OCR 都对这同一帧做预处理，
+    避免多个变体跨帧读到切换前后的不同会话标题（CO-R12-002 同帧互证）。"""
+    try:
+        from PIL import ImageGrab
+        import tempfile
+        img = ImageGrab.grab(bbox=box)
+        fd, p = tempfile.mkstemp(suffix=".png")
+        os.close(fd)
+        img.save(p)
+        return p
+    except Exception:
+        return None
+
+
 def _capture_title_ocr(box: tuple[int, int, int, int], scale: int,
                        mode: str = "rgb") -> dict:
     from PIL import ImageGrab
-    img = ImageGrab.grab(bbox=box)
+    if _FRAME_PATH:
+        from PIL import Image
+        img = Image.open(_FRAME_PATH).convert("RGB")
+    else:
+        img = ImageGrab.grab(bbox=box).convert("RGB")
     if mode == "auto":
         from PIL import ImageOps
         img = ImageOps.autocontrast(img.convert("L")).convert("RGB")
@@ -405,21 +444,26 @@ def _title_oc_fallback(win_rect, *, top_px: int = 64, pane_left: int | None = No
 def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
                          pane_left: int | None = None, expect: str = "",
                          allow_member_count: bool = False) -> dict:
-    """只对窗口顶部标题条做 OCR，返回 {ok,error,lines,text,confidence}。
+    """只对窗口顶部标题条做 OCR，返回 {ok,error,lines,text,confidence,corroborated}。
 
-    · 裁剪限定在当前聊天窗格（pane_left）顶部标题条内（R12 收紧到底部 t+68，避免读到首条消息）；
-    · R12 多预处理变体（scale 2/3 × rgb/auto/invert）分别识别，至少两个变体得到相同
-      归一化标题才算 corroborated（confidence=1.0），否则 confidence=0 fail closed；
-    · 传入 expect（及群成员数许可）时，在已 corroborated 的读法中优先选与目标完整
-      匹配的一组，避免稀有字/深色主题在单一预处理下误读导致长期误拦；匹配规则仍严格要求
-      归一化完整相等（仅做 L/I/1、注音与竖线分隔符的 OCR 混淆归一）。
+    R13（CO-R12-002）：
+      · 同一帧来源：整次校验只抓一次标题裁剪区 PNG，5 个预处理变体（scale 2/3 ×
+        rgb/auto/invert）都读这同一帧，避免跨帧焦点切换导致"相互佐证"；
+      · 冲突/不可证一律 fail closed：只有主读法 ≥2 票、且不存在另一个 ≥2 票的
+        不相容读法时才算 corroborated（confidence=1.0）；2 票对 3 票的冲突、或
+        所有读法互不一致 → ok=False/error=title_conflict、confidence=0；
+      · expect 只供调用方核对，不再用于挑选少数派读法；
+      · 安全容错限定为词内 l/I/1 与目标注音 ㄚ 单向 Y（见 _match_key/matches）。
     """
-    base = {"ok": False, "error": "", "lines": [], "text": "", "confidence": 0.0}
+    base = {"ok": False, "error": "", "lines": [], "text": "", "confidence": 0.0,
+            "corroborated": False}
     try:
         import win32gui  # noqa: F401
         import PIL  # noqa: F401
     except Exception:
         return {**base, "error": "unavailable"}
+    global _FRAME_PATH
+    frame_path = None
     try:
         l, t, r, b = win32gui.GetWindowRect(hwnd)
         if r - l < 200 or b - t < 120:
@@ -430,20 +474,25 @@ def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
         sc = int(scale)
         variants = ((sc, "rgb"), (sc, "auto"), (sc, "invert"),
                     (sc + 1, "rgb"), (sc + 1, "invert"))
+        frame_path = _grab_frame_file(box)
+        _FRAME_PATH = frame_path
         results = []
         last_err = ""
-        for _sc, _mode in variants:
-            try:
-                res = _capture_title_ocr(box, _sc, mode=_mode)
-            except Exception:
-                continue
-            if not res.get("ok"):
-                last_err = str(res.get("error") or "")
-                continue
-            ls = [str(x) for x in (res.get("lines") or []) if str(x).strip()]
-            key = tuple(_match_key(x) for x in ls if norm(x))
-            if key:
-                results.append((key, ls))
+        try:
+            for _sc, _mode in variants:
+                try:
+                    res = _capture_title_ocr(box, _sc, mode=_mode)
+                except Exception:
+                    continue
+                if not res.get("ok"):
+                    last_err = str(res.get("error") or "")
+                    continue
+                ls = [str(x) for x in (res.get("lines") or []) if str(x).strip()]
+                key = tuple(norm(x) for x in ls if norm(x))
+                if key:
+                    results.append((key, ls))
+        finally:
+            _FRAME_PATH = None
         if not results:
             fb = _title_oc_fallback((l, t, r, b), top_px=top_px, pane_left=pane_left)
             if not fb.get("ok"):
@@ -454,28 +503,33 @@ def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
             return {"ok": True, "error": "", "lines": lines, "text": "\n".join(lines),
                     "confidence": _confidence(lines, corroborated=bool(fb.get("corroborated"))),
                     "corroborated": bool(fb.get("corroborated"))}
-        groups = {}
+        groups: dict[tuple, list] = {}
         for key, ls in results:
             groups.setdefault(key, []).append(ls)
-        good = [(k, v) for k, v in groups.items() if len(v) >= 2]
-        chosen = None
-        if expect and good:
-            for _k, v in good:
-                if matches(expect, "\n".join(v[0]), allow_member_count=allow_member_count):
-                    chosen = v[0]
-                    break
-        if chosen is None and good:
-            good.sort(key=lambda kv: -len(kv[1]))
-            chosen = good[0][1][0]
-        corroborated = chosen is not None
-        if chosen is None:
-            chosen = results[0][1]
+        ranked = sorted(groups.items(), key=lambda kv: -len(kv[1]))
+        dom_key, dom_list = ranked[0]
+        others = [len(v) for _k, v in ranked[1:]]
+        if len(dom_list) < 2 or any(n >= 2 for n in others):
+            distinct = []
+            for _k, ls in results:
+                line = " / ".join(ls)[:60]
+                if line not in distinct:
+                    distinct.append(line)
+            return {**base, "error": "title_conflict" if ranked[1:] else "unproven",
+                    "observed": " | ".join(distinct)[:160]}
+        chosen = dom_list[0]
         return {"ok": True, "error": "", "lines": chosen, "text": "\n".join(chosen),
-                "confidence": _confidence(chosen, corroborated=corroborated),
-                "corroborated": corroborated}
+                "confidence": _confidence(chosen, corroborated=True),
+                "corroborated": True, "votes": len(dom_list), "total_variants": len(results)}
     except Exception:
         return {**base, "error": "exception"}
-
+    finally:
+        _FRAME_PATH = None
+        if frame_path:
+            try:
+                os.remove(frame_path)
+            except OSError:
+                pass
 
 def ocr_window_title(hwnd: int, *, scale: int = 2, top_px: int = 48,
                      pane_left: int | None = None) -> str:

@@ -377,18 +377,205 @@ class TopicSupply:
 
 _DATE = re.compile(r"(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?|\d{1,2}月\d{1,2}日|\d{1,2}号)")
 _NUM = re.compile(r"\d{2,}")
+# CO-R12-005：结构化天气事实校验（字段/单位/日期/负号/小数/单位数）。
+_TEMP_CLAIM = re.compile(
+    r"(最高气温|最低气温|最高温度|最低温度|最高|最低|气温|温度)?\s*"
+    r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:°C|℃|摄氏度|度(?![数值]))")
+_PCT_CLAIM = re.compile(
+    r"(降水概率|降雨概率|降水|湿度|相对湿度)?\s*(?<![\d.])(-?\d+(?:\.\d+)?)\s*%")
+_WIND_CLAIM = re.compile(
+    r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:km/h|公里/小时|km／h)", re.I)
+_BAD_TEMP_UNIT = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:°F|℉)")
 
 
-def draft_grounded(draft: str, anchor: str) -> tuple[bool, str]:
-    """草稿里出现的日期/多位数必须在锚点里出现过，否则判定为编造（v3.0.7）。"""
-    a = anchor or ""
-    for m in _DATE.findall(draft or ""):
+def _fnum(v):
+    try:
+        if v is None or isinstance(v, bool):
+            return None
+        f = float(v)
+        if f != f or f in (float("inf"), float("-inf")):
+            return None
+        return round(f, 4)
+    except (TypeError, ValueError):
+        return None
+
+
+def _empty_sets() -> dict:
+    return {"temps": set(), "tmax": set(), "tmin": set(), "rain": set(),
+            "humidity": set(), "pcts": set(), "winds": set(), "dates": set()}
+
+
+def _facts_sets(facts: dict | None, anchor: str) -> dict:
+    out = _empty_sets()
+    a = str(anchor or "")
+    for m in re.finditer(r"(-?\d+(?:\.\d+)?)\s*[~～\-至]\s*(-?\d+(?:\.\d+)?)\s*(?:°C|℃)",
+                         a):
+        lo, hi = _fnum(m.group(1)), _fnum(m.group(2))
+        if lo is not None:
+            out["tmin"].add(lo)
+            out["temps"].add(lo)
+        if hi is not None:
+            out["tmax"].add(hi)
+            out["temps"].add(hi)
+    for m in re.finditer(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:°C|℃)", a):
+        v = _fnum(m.group(1))
+        if v is not None:
+            out["temps"].add(v)
+    for m in re.finditer(r"(湿度|相对湿度)?\s*(\d+(?:\.\d+)?)\s*%", a):
+        v = _fnum(m.group(2))
+        if v is None:
+            continue
+        out["pcts"].add(v)
+        if m.group(1):
+            out["humidity"].add(v)
+    for m in re.finditer(r"(降水概率|降水|降雨概率|降雨)?\s*(\d+(?:\.\d+)?)\s*%", a):
+        v = _fnum(m.group(2))
+        if v is None:
+            continue
+        out["pcts"].add(v)
+        if m.group(1):
+            out["rain"].add(v)
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(?:km/h|公里/小时)", a, re.I):
+        v = _fnum(m.group(1))
+        if v is not None:
+            out["winds"].add(v)
+    for m in _DATE.finditer(a):
+        out["dates"].add(m.group(1))
+
+    if isinstance(facts, dict):
+        def _add(dest, *keys):
+            for k in keys:
+                v = _fnum(facts.get(k))
+                if v is not None:
+                    dest.add(v)
+
+        cur = _fnum(facts.get("temp_c") if "temp_c" in facts else
+                    facts.get("temp", facts.get("temperature")))
+        _add(out["temps"], "temp_c", "temp", "temperature")
+        _add(out["tmin"], "temp_min_c", "tmin", "temp_min")
+        _add(out["tmax"], "temp_max_c", "tmax", "temp_max")
+        _add(out["temps"], "temp_min_c", "tmin", "temp_min")
+        _add(out["temps"], "temp_max_c", "tmax", "temp_max")
+        _add(out["rain"], "rain_prob_pct", "rain_prob", "rain_probability")
+        _add(out["pcts"], "rain_prob_pct", "rain_prob", "rain_probability")
+        _add(out["humidity"], "humidity_pct", "humidity")
+        _add(out["pcts"], "humidity_pct", "humidity")
+        _add(out["winds"], "wind_kmh", "wind", "wind_speed")
+        d = str(facts.get("date_local") or facts.get("date") or "").strip()
+        if d:
+            out["dates"].add(d)
+        _ = cur
+    return out
+
+
+def _canon_date(tok: str, ref_year: int, ref_month: int) -> tuple[int, int, int] | None:
+    t = str(tok or "").strip()
+    m = re.match(r"^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?$", t)
+    if m:
+        return int(m.group(1)), int(m.group(2)), int(m.group(3))
+    m = re.match(r"^(\d{1,2})(?:[-/]|月)(\d{1,2})日?$", t)
+    if m:
+        return ref_year, int(m.group(1)), int(m.group(2))
+    m = re.match(r"^(\d{1,2})号$", t)
+    if m:
+        return ref_year, ref_month, int(m.group(1))
+    return None
+
+
+def _allowed_dates(dates: set, facts: dict | None, now: int | None) -> tuple[set, int, int]:
+    ref_year = time.localtime(now if now else time.time()).tm_year
+    ref_month = time.localtime(now if now else time.time()).tm_mon
+    raw = sorted(str(x) for x in dates if str(x or "").strip())
+    if isinstance(facts, dict):
+        d = str(facts.get("date_local") or facts.get("date") or "").strip()
+        if d and d not in raw:
+            raw.append(d)
+    for tok in raw:
+        c = _canon_date(tok, ref_year, ref_month)
+        if c:
+            ref_year, ref_month = c[0], c[1]
+            break
+    allowed = set()
+    for tok in raw:
+        c = _canon_date(tok, ref_year, ref_month)
+        if c:
+            allowed.add(c)
+    return allowed, ref_year, ref_month
+
+
+def draft_grounded(draft: str, anchor: str, *, facts: dict | None = None,
+                   now: int | None = None) -> tuple[bool, str]:
+    """草稿接地校验（v3.0.7 + CO-R12-005 结构化天气）。
+
+    · 天气数值按字段/单位校验：温度 °C 必须等于取回天气的当前/最高/最低温度之一，
+      “降雨概率/降水概率 %”只能对上降水概率字段，“湿度 %”只能对湿度，风速对上
+      风速；负号、小数、单位数、错字段、错单位（含 °F）与错日期一律拦截；
+    · 日期只能引用锚点/结构化事实里的日期；多位普通数字仍须出现在锚点文本中；
+    · 校验失败返回稳定原因码，调用方据此写入审计并保持未发送。
+    """
+    d = str(draft or "")
+    a = str(anchor or "")
+    fs = _facts_sets(facts, a)
+    # 1) 温度声明（含标签字段绑定）
+    claim_spans = []
+    for m in _TEMP_CLAIM.finditer(d):
+        claim_spans.append((m.start(), m.end()))
+        label, raw = (m.group(1) or ""), m.group(2)
+        v = _fnum(raw)
+        if v is None:
+            return False, f"weather_temp_invalid:{raw}"
+        if label.startswith("最高"):
+            if not fs["tmax"] or v not in fs["tmax"]:
+                return False, f"weather_temp_max_not_in_source:{raw}"
+        elif label.startswith("最低"):
+            if not fs["tmin"] or v not in fs["tmin"]:
+                return False, f"weather_temp_min_not_in_source:{raw}"
+        else:
+            if not fs["temps"] or v not in fs["temps"]:
+                return False, f"weather_temp_not_in_source:{raw}"
+    for m in _BAD_TEMP_UNIT.finditer(d):
+        return False, f"weather_temp_unit_unsupported:{m.group(1)}F"
+    # 2) 百分比声明（降水概率 / 湿度字段绑定）
+    for m in _PCT_CLAIM.finditer(d):
+        claim_spans.append((m.start(), m.end()))
+        label, raw = (m.group(1) or ""), m.group(2)
+        v = _fnum(raw)
+        if v is None or v < 0:
+            return False, f"weather_percent_invalid:{raw}"
+        if "湿" in label:
+            if not fs["humidity"] or v not in fs["humidity"]:
+                return False, f"weather_humidity_not_in_source:{raw}"
+        elif ("降水" in label or "降雨" in label or "雨" in label):
+            if not fs["rain"] or v not in fs["rain"]:
+                return False, f"weather_rain_prob_not_in_source:{raw}"
+        else:
+            if v not in fs["pcts"]:
+                return False, f"weather_percent_not_in_source:{raw}"
+    # 3) 风速
+    for m in _WIND_CLAIM.finditer(d):
+        claim_spans.append((m.start(), m.end()))
+        raw = m.group(1)
+        v = _fnum(raw)
+        if v is None or v < 0 or not fs["winds"] or v not in fs["winds"]:
+            return False, f"weather_wind_not_in_source:{raw}"
+    # 4) 日期
+    allowed, ref_year, ref_month = _allowed_dates(fs["dates"], facts, now)
+    raw_dates = [str(x) for x in fs["dates"] if str(x or "").strip()]
+    for _dm in _DATE.finditer(d):
+        claim_spans.append((_dm.start(), _dm.end()))
+        m = _dm.group(1)
+        if m in raw_dates or m in a:
+            continue
+        c = _canon_date(m, ref_year, ref_month)
+        if c is None or not allowed or c not in allowed:
+            return False, f"date_not_in_source:{m}"
+    # 5) 其他多位数字必须出现在锚点里（原有约束）；已被天气/日期声明消费的片段除外
+    chars = list(d)
+    for _s, _e in claim_spans:
+        for i in range(max(0, _s), min(len(chars), _e)):
+            chars[i] = " "
+    residual = "".join(chars)
+    for m in _NUM.findall(residual):
         if m not in a:
-            return False, f"date_not_in_anchor:{m}"
-    
-    
-    _anchor_nums = set(_NUM.findall(a))
-    for m in _NUM.findall(draft or ""):
-        if m not in _anchor_nums:
             return False, f"num_not_in_anchor:{m}"
     return True, ""

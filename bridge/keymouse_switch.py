@@ -432,9 +432,12 @@ def verify_visible_target(sender, who: str, chat_id: str, hwnd: int = 0, *,
                     "wxid": auth["wxid"]}
         if raw.get("ok") is False:
             err = str(raw.get("error") or "ocr_error")
-            return {"ok": False, "target_check": err,
-                    "reason": "target_identity:" + err, "expected_title": expected,
-                    "wxid": auth["wxid"]}
+            _er = {"ok": False, "target_check": err,
+                   "reason": "target_identity:" + err, "expected_title": expected,
+                   "wxid": auth["wxid"]}
+            if raw.get("observed"):
+                _er["observed"] = str(raw.get("observed"))[:120]
+            return _er
         lines = [str(x) for x in (raw.get("lines") or
                                   str(raw.get("text") or "").splitlines())]
         conf_raw = raw.get("confidence", None)

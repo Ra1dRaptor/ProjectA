@@ -191,6 +191,7 @@ def fetch(city: str) -> dict | None:
         "tmax": (daily.get("temperature_2m_max") or [None])[0],
         "tmin": (daily.get("temperature_2m_min") or [None])[0],
         "rain_prob": (daily.get("precipitation_probability_max") or [None])[0],
+        "date_local": (daily.get("time") or [None])[0],
     }
     
     _wx_429_state.pop(city, None)
@@ -218,7 +219,40 @@ def to_text(w: dict | None) -> str | None:
 
 
 _WX_CACHE: dict[str, tuple[float, str]] = {}
+_WX_FACTS: dict[str, tuple[float, dict]] = {}
 _WX_TTL = 1800
+
+
+def facts_from_w(w: dict | None) -> dict | None:
+    """结构化天气事实（CO-R12-005）：地点/日期/温度/降水/湿度/风速带明确字段与单位。"""
+    if not isinstance(w, dict):
+        return None
+
+    def _num(v):
+        try:
+            if v is None or isinstance(v, bool):
+                return None
+            f = float(v)
+            return f if f == f and f not in (float("inf"), float("-inf")) else None
+        except (TypeError, ValueError):
+            return None
+
+    city = str(w.get("city") or "").strip()
+    if not city:
+        return None
+    date_local = str(w.get("date_local") or "").strip() or time.strftime("%Y-%m-%d")
+    return {
+        "city": city,
+        "desc": str(w.get("desc") or "").strip(),
+        "date_local": date_local,
+        "temp_c": _num(w.get("temp")),
+        "temp_min_c": _num(w.get("tmin")),
+        "temp_max_c": _num(w.get("tmax")),
+        "humidity_pct": _num(w.get("humidity")),
+        "rain_prob_pct": _num(w.get("rain_prob")),
+        "wind_kmh": _num(w.get("wind")),
+        "units": {"temp": "°C", "pct": "%", "wind": "km/h"},
+    }
 
 
 def for_config(cfg: dict) -> str | None:
@@ -231,10 +265,38 @@ def for_config(cfg: dict) -> str | None:
     hit = _WX_CACHE.get(city)
     if hit and now - hit[0] < _WX_TTL:
         return hit[1]
-    txt = to_text(fetch(city))
+    raw = fetch(city)
+    txt = to_text(raw)
     if txt:
         _WX_CACHE[city] = (now, txt)
+        fac = facts_from_w(raw)
+        if fac:
+            _WX_FACTS[city] = (now, fac)
     return txt
+
+
+def facts_for_config(cfg: dict) -> dict | None:
+    """与 for_config 同缓存的结构化天气事实；未启用/取不到返回 None。"""
+    w = (cfg.get("weather", {}) or {})
+    if not w.get("enabled"):
+        return None
+    city = w.get("city") or ""
+    now = time.time()
+    hit = _WX_FACTS.get(city)
+    if hit and now - hit[0] < _WX_TTL:
+        return dict(hit[1])
+    txt = for_config(cfg)
+    if not txt:
+        return None
+    hit = _WX_FACTS.get(city)
+    if hit and now - hit[0] < _WX_TTL:
+        return dict(hit[1])
+    raw = fetch(city)
+    fac = facts_from_w(raw)
+    if fac:
+        _WX_FACTS[city] = (now, fac)
+        return dict(fac)
+    return None
 
 
 if __name__ == "__main__":
