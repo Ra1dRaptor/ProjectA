@@ -439,6 +439,23 @@ def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
                         lines = lines2
             except Exception:  
                 corroborated = False
+            if not corroborated:
+                # 切会话动画/瞬时遮挡会让两尺度不一致：短暂等待后重采，仍要求两通道一致。
+                import time as _time
+                for _ in range(2):
+                    _time.sleep(0.4)
+                    try:
+                        r1 = _capture_title_ocr(box, int(scale))
+                        r2 = _capture_title_ocr(box, int(scale), mode="auto")
+                        l1 = [str(x) for x in (r1.get("lines") or []) if str(x).strip()]
+                        l2 = [str(x) for x in (r2.get("lines") or []) if str(x).strip()]
+                        b1 = [title_base(x) for x in l1 if norm(x)]
+                        b2 = [title_base(x) for x in l2 if norm(x)]
+                        if r1.get("ok") and r2.get("ok") and b1 and b2 and b1 == b2:
+                            lines, corroborated = l1, True
+                            break
+                    except Exception:  
+                        pass
         return {"ok": True, "error": "", "lines": lines, "text": "\n".join(lines),
                 "confidence": _confidence(lines, corroborated=corroborated),
                 "corroborated": corroborated}

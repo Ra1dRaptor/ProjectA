@@ -457,7 +457,7 @@ def verify_visible_target(sender, who: str, chat_id: str, hwnd: int = 0, *,
     if confidence < _ocr.TITLE_MIN_CONFIDENCE:
         return {"ok": False, "target_check": "low_confidence",
                 "reason": "target_identity:low_confidence", "expected_title": expected,
-                "wxid": auth["wxid"]}
+                "wxid": auth["wxid"], "observed": " / ".join(lines)[:60]}
     if len(norm_lines) != 1:
         return {"ok": False, "target_check": "title_ambiguous",
                 "reason": "target_identity:title_not_unique", "expected_title": expected,

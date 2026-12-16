@@ -882,6 +882,9 @@ class ProactiveEngine:
             from bridge.topics import draft_grounded
             src = str(d.get("source") or "").strip()
             anchor = (self._pool_map.get(src) or {}).get("anchor") or src
+            # 天气由系统取回并已进提示词，允许引用其中数值（仍禁编造其他数字/日期）
+            if sig.get("weather"):
+                anchor = anchor + "\n" + str(sig.get("weather") or "")
             ok_g, why_g = draft_grounded(draft, anchor)
             if not ok_g:
                 self.store.audit("proactive_ungrounded", f"{why_g} | {draft[:40]}")
