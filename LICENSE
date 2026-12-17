@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-Third-party components and assets (including models/yamnet/*, Python
-dependencies and their documentation) remain under their original licenses and
-terms; this license does not alter them. See THIRD_PARTY_NOTICES.md and
-licenses/ for sources, versions, license texts and notices.
