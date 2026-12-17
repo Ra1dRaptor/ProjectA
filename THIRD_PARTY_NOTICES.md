@@ -1,7 +1,7 @@
 # ProjectA 第三方资产与来源声明（THIRD_PARTY_NOTICES）
 
 本文件随 ProjectA 源码仓库、标准发行包与纯净发行包一并提供。版本基线：v6.9.28（2026-12-16 修订）。
-项目自身许可见 `LICENSE`（当前为保留所有权利的试用许可；是否改为开源许可证由版权所有者决定）。
+项目自身许可见 `LICENSE`（MIT License）。第三方资产继续按各自原始许可证分发，本声明不改变其许可。
 
 ## 1. 随包第三方文件（当前保留）
 
@@ -27,4 +27,4 @@
 ## 4. 分发前核对
 
 - 两份发行包与仓库均包含本文件、`LICENSE` 与 `licenses/Apache-2.0.txt`、`licenses/TensorFlow-Models-LICENSE.txt`；`tools/selfcheck_v4_delivery.py` 在打包/校验时核对成员与来源。
-- 若将项目改为开源许可证，请由版权所有者决定后替换 `LICENSE` 并同步 `README.md`；本第三方声明继续独立保留。
+- 项目已采用 MIT 许可证（`LICENSE`）；本第三方声明独立保留，第三方资产仍按各自原始许可证分发。公开仓库不直接存放 16 MB 的 `models/yamnet/yamnet_3s.onnx`，构建前由 `tools/fetch_model.py` 按上表来源下载并核对 SHA-256。

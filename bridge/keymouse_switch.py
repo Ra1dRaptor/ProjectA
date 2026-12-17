@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import time
 
-# 测试会 patch 模块级 time（deliver 流模拟 sleep/clock）；辅助函数的真实时间用别名。
+
 _REAL_TIME = time
 
 LOG = logging.getLogger("keymouse")
@@ -243,12 +243,14 @@ def _mark_inject() -> None:
         _LAST_INJECT_TICK = 0
 
 
-def user_busy(threshold: float = 1.0) -> bool:
-    """用户是否正在操作本机（★ F-060 / F-187）。
+def user_busy(threshold: float = 3.0) -> bool:
+    """用户是否正在操作本机（★ F-060 / F-187；R17 阈值 1.0→3.0 秒）。
 
     判据：GetLastInputInfo 的最后输入 tick 若**晚于**助手自己的最近注入 tick，
     且距今不足 threshold，才算用户在操作；同一 tick 时钟比较，避免自己刚点击/
     粘贴后被误判 busy（实测会卡在"已粘贴未回车"）。
+    R17：用户阅读/思考时鼠标键盘常停顿 1-2 秒，1.0 秒阈值会在其操作间隙抢焦点；
+    3.0 秒更接近真人接管节奏；电脑真正空闲后 3 秒内即可恢复发送。
     取不到输入状态时返回 True（fail closed）。
     """
     try:
@@ -355,7 +357,7 @@ def authorized_contacts(sender) -> list[dict]:
     return entries
 
 
-# ---- R14（CO-R13-001）：OCR 容错候选必须绑定唯一实际联系人 ----
+
 import hashlib as _hashlib
 import json as _json
 import threading as _threading
@@ -487,7 +489,7 @@ def _name_ocr_collision(sender, entries: list[dict], entry: dict) -> dict | None
             continue
         oname = str(other.get("name") or "")
         if _ocr.norm(oname) == _ocr.norm(name):
-            continue  # 同名重复由既有 by_norm / verify_search_binding 明确分类
+            continue  
         if _name_collision(name, oname):
             return {"other": oname, "other_wxid": other.get("wxid"),
                     "source": "whitelist"}
@@ -513,7 +515,7 @@ def _name_ocr_collision(sender, entries: list[dict], entry: dict) -> dict | None
             if c["wxid"] == wid:
                 continue
             if _ocr.norm(c["name"]) == _ocr.norm(name):
-                continue  # 同名候选由 verify_search_binding 分类为 ambiguous_same_name/id_mismatch
+                continue  
             if _name_collision(name, c["name"]):
                 res = {"other": c["name"], "other_wxid": c["wxid"], "source": "local"}
                 break
@@ -572,7 +574,12 @@ def _observed_identity_conflict(sender, auth: dict, lines: list[str],
         hit_line = False
         for ln in lines:
             try:
-                if _ocr.matches(c["name"], ln, allow_member_count=allow_member_count):
+                # R15：仅当本次读数本身不是精确相等（tolerance_used，即走了受限近似/容错）
+                # 时，才对已知联系人叠加长中文名近 1 字命中，避免目标精确读数被另一近名误伤；
+                # 目标本人命中 → matched_target；别的 wxid 也命中 → conflicts 拒绝。
+                if (_ocr.matches(c["name"], ln, allow_member_count=allow_member_count)
+                        or (tolerance_used and _ocr.near_matches(
+                            c["name"], ln, allow_member_count=allow_member_count))):
                     hit_line = True
                     break
             except Exception:
@@ -590,7 +597,7 @@ def _observed_identity_conflict(sender, auth: dict, lines: list[str],
     elif tolerance_used and status == "error":
         result = {"conflicts": [], "source": "local_error"}
     elif not matched_target and tolerance_used:
-        # 配置白名单里没有任何条目能承载该读数：无法证明归属
+        
         result = {"conflicts": [], "source": "unmatched"}
     with _OCR_IDENT_LOCK:
         _OCR_IDENT_CACHE[key] = (now, result)
@@ -664,6 +671,14 @@ def verify_visible_target(sender, who: str, chat_id: str, hwnd: int = 0, *,
     """
     import math
     from bridge import ocr_win as _ocr
+    try:
+        from bridge import wechat_gate as _wg
+        if _wg.is_halted():
+            return {"ok": False, "target_check": "wechat_down_halt",
+                    "reason": "target_identity:wechat_down_halt",
+                    "expected_title": "", "wxid": ""}
+    except Exception:
+        pass
     auth = resolve_authorized_target(sender, who, chat_id)
     if not auth.get("ok"):
         return {"ok": False, "target_check": auth.get("reason") or "unauthorized",
@@ -671,10 +686,13 @@ def verify_visible_target(sender, who: str, chat_id: str, hwnd: int = 0, *,
                 "expected_title": "", "wxid": auth.get("wxid") or ""}
     expected = auth["expected_title"]
     try:
-        raw = (ocr_capture(hwnd) if ocr_capture is not None
-               else _ocr.visible_title_result(hwnd, top_px=64, pane_left=pane_left,
-                                           expect=expected,
-                                           allow_member_count=bool(auth.get("is_group"))))
+        if ocr_capture is not None:
+            raw = ocr_capture(hwnd)
+        else:
+            # R16：默认只用 UIA 只读识别会话标题（不再用 OCR 投票读法；UIA 失败 fail closed）
+            from bridge import uia_title as _uia_t
+            raw = _uia_t.visible_title_result(hwnd, pane_left=pane_left, expect=expected,
+                                              allow_member_count=bool(auth.get("is_group")))
         if not isinstance(raw, dict):
             return {"ok": False, "target_check": "confidence_missing",
                     "reason": "target_identity:unproven_quality", "expected_title": expected,
@@ -716,11 +734,17 @@ def verify_visible_target(sender, who: str, chat_id: str, hwnd: int = 0, *,
         return {"ok": False, "target_check": "title_ambiguous",
                 "reason": "target_identity:title_not_unique", "expected_title": expected,
                 "wxid": auth["wxid"], "observed": " / ".join(lines)[:60]}
-    if not _ocr.matches(expected, "\n".join(lines),
-                        allow_member_count=bool(auth.get("is_group"))):
-        return {"ok": False, "target_check": "mismatch",
-                "reason": "target_identity:title_mismatch", "expected_title": expected,
-                "wxid": auth["wxid"], "observed": " / ".join(lines)[:40]}
+    _is_grp = bool(auth.get("is_group"))
+    _near_used = False
+    if not _ocr.matches(expected, "\n".join(lines), allow_member_count=_is_grp):
+        # R15：长中文标题被 OCR 漏/误 1 字（如「颢」）时的受控补救。
+        # 仍需通过下面的交叉冲突复核（其它联系人也能命中同一读数 → 拒绝）。
+        if _ocr.near_matches(expected, "\n".join(lines), allow_member_count=_is_grp):
+            _near_used = True
+        else:
+            return {"ok": False, "target_check": "mismatch",
+                    "reason": "target_identity:title_mismatch", "expected_title": expected,
+                    "wxid": auth["wxid"], "observed": " / ".join(lines)[:40]}
     _conf = _observed_identity_conflict(sender, auth, lines,
                                         bool(auth.get("is_group")))
     if _conf:
@@ -731,8 +755,13 @@ def verify_visible_target(sender, who: str, chat_id: str, hwnd: int = 0, *,
                 "observed": " / ".join(lines)[:40],
                 "conflict": _conf, "conflict_names": _names,
                 "conflict_source": str(_conf.get("source") or "")}
-    return {"ok": True, "target_check": "ok", "expected_title": expected,
-            "wxid": auth["wxid"], "lines": lines, "confidence": confidence}
+    _ok_ret = {"ok": True, "target_check": "ok", "expected_title": expected,
+               "wxid": auth["wxid"], "lines": lines, "confidence": confidence,
+               "match_mode": "near_1" if _near_used else "exact",
+               "source": str(raw.get("source") or ("ocr" if ocr_capture is not None else ""))}
+    if _near_used:
+        _ok_ret["observed"] = " / ".join(lines)[:40]
+    return _ok_ret
 
 
 def target_gate(sender, who: str, chat_id: str = "") -> dict:
@@ -1102,6 +1131,14 @@ def deliver(sender, who: str, text: str, *, chat_id: str = "") -> dict:
     target = str(who or "").strip()
     if not target:
         return {"ok": False, "reason": "fallback:no-target", "phase": "presubmit", "submitted": False}
+    try:
+        from bridge import wechat_gate as _wg0
+        if _wg0.is_halted():
+            return {"ok": False, "reason": "wechat_down_halt:" + (_wg0.halted_reason() or "halted"),
+                    "phase": "precheck", "submitted": False, "blocked": True,
+                    "target_check": "wechat_down_halt"}
+    except Exception:
+        pass
     _gate = target_gate(sender, target, chat_id)
     if not _gate["ok"]:
         LOG.warning("⛔ 目标闸门拒绝（未碰窗口）：%s term=%r chat_id=%r",
@@ -1128,7 +1165,20 @@ def deliver(sender, who: str, text: str, *, chat_id: str = "") -> dict:
 
     hwnd, rect = IS.find_wechat_window()
     if not hwnd:
-        return {"ok": False, "reason": "fallback:window-not-found", "phase": "precheck",
+        # R17：进程还在但窗口被最小化到托盘/隐藏 → 不是异常退出，不 halt；延后到窗口恢复再发
+        try:
+            from bridge import wechat_gate as _wg1
+            _g = _wg1.ensure_alive(getattr(sender, "store", None), LOG)
+            if not _g.get("ok"):
+                return {"ok": False, "reason": "wechat_down_halt:" + (
+                    _wg1.halted_reason() or "halted"), "phase": "precheck",
+                    "submitted": False, "blocked": True,
+                    "presubmit_blocked": True, "review": True,
+                    "hold_state": "blocked", "target_check": "wechat_down_halt"}
+        except Exception:
+            pass
+        LOG.info("微信窗口当前不可用（已收起到托盘/隐藏）→ 延后重试，不停止助手")
+        return {"ok": False, "reason": "defer:window-hidden", "phase": "precheck",
                 "submitted": False}
     
     if user_busy():

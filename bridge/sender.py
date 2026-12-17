@@ -554,7 +554,7 @@ class Sender:
             self._RECENT_SENT.pop(next(iter(self._RECENT_SENT)), None)
 
     
-    _RECEIPT_TTL = 90
+    _RECEIPT_TTL = 900
 
     def _new_send_id(self, who: str, prefix: str = "out") -> str:
         cid = self._stable_key(self._wxid_of(str(who or "")) or str(who or "")) or "send"
@@ -647,8 +647,7 @@ class Sender:
             pass
 
     def _push_receipt(self, ctx: dict, chat_id: str, content: str) -> None:
-        if ctx.get("explicit"):
-            return
+        # R17：显式 send_id 也登记回执，避免 loop/提醒/主动记账端各自探测失败后重复写 messages
         try:
             now = time.time()
             with self._receipt_lock:
@@ -816,9 +815,15 @@ class Sender:
                   _no_bubble: bool = False, _no_truncate: bool = False,
                   _send_ctx: dict | None = None, _send_id: str | None = None,
                   _batch_id: str | None = None) -> dict:
-        
-        
-        
+        # R16：微信异常 halt 后立即停发（零提交；不排重试）
+        try:
+            from bridge import wechat_gate as _wg
+            if _wg.is_halted():
+                return {"ok": False, "blocked": True, "reason": "wechat_down_halt",
+                        "presubmit_blocked": True, "review": True, "hold_state": "blocked",
+                        "submitted": False}
+        except Exception:
+            pass
         
         
         to_name = self._resolve_target(to_name) if to_name else to_name
@@ -982,7 +987,7 @@ class Sender:
                                             else self._retry_key(who, text))
                                     self.store.queue_outbox(
                                         _qid, who, text,
-                                        delay=(8 if _why0.startswith("defer:") else 30),
+                                        delay=(5 if _why0.startswith("defer:") else 30),
                                         error=_why0, chat_id=_cid_q,
                                         origin=self._retry_origin(_cid_q),
                                         ttl=1800, **_qkw)
@@ -1113,13 +1118,13 @@ class Sender:
                                     if ctx.get("explicit"):
                                         self.store.queue_outbox(
                                             f"{ctx['send_id']}:retry", who, text,
-                                            delay=45, error=reason, chat_id=_cid_d,
+                                            delay=5, error=reason, chat_id=_cid_d,
                                             origin=self._retry_origin(_cid_d),
                                             send_id=ctx["send_id"], segment_offset=0)
                                     else:
                                         self.store.queue_outbox(
                                             f"defer:{who}:{int(time.time()*1000)}", who, text,
-                                            delay=45, error=reason,
+                                            delay=5, error=reason,
                                             chat_id=_cid_d)
                                 except Exception:  
                                     pass
@@ -1285,6 +1290,15 @@ class Sender:
            否则第 2、3 条会被 min_interval_seconds 拦掉，等于没拆。
         """
         from bridge.bubbles import split_bubbles
+        # R16：微信异常 halt 后立即停发（零提交；不排重试）
+        try:
+            from bridge import wechat_gate as _wg
+            if _wg.is_halted():
+                return {"ok": False, "blocked": True, "reason": "wechat_down_halt",
+                        "presubmit_blocked": True, "review": True, "hold_state": "blocked",
+                        "submitted": False}
+        except Exception:
+            pass
         who = to_name or self.send_name
         ctx = self._ensure_ctx(_send_ctx, who, text, _send_id, _batch_id)
         if _send_id and not ctx.get("explicit"):
@@ -1416,7 +1430,9 @@ class Sender:
                         identity = ctx.get("send_id") or origin.get("round_id") or str(time.time_ns())
                         _qargs = (f"{identity}:bubble:{i + 1}", who,
                                   "\n".join([p] + _rest))
-                        _qkw = dict(delay=20, error="bubble-partial-merge",
+                        _qkw = dict(delay=(5 if str(r.get("reason") or "").startswith(
+                            ("defer:", "window-hidden")) else 20),
+                            error="bubble-partial-merge",
                                     chat_id=cid, sequence=i + 1)
                         try:
                             _queued_ok = self.store.queue_outbox(
@@ -1667,7 +1683,7 @@ class Sender:
                             try:
                                 self.store.queue_outbox(
                                     self._retry_key(who, text), who, text,
-                                    delay=(8 if _why.startswith("defer:") else 30),
+                                    delay=(5 if _why.startswith("defer:") else 30),
                                     error=_why, chat_id=self._wxid_of(who),
                                     origin=self._retry_origin(self._wxid_of(who)), ttl=1800)
                                 self.store.audit("send_retry_scheduled", f"to={who} {_why[:60]}")
@@ -1745,7 +1761,7 @@ class Sender:
                                     try:
                                         self.store.queue_outbox(
                                             f"defer:{who}:{int(time.time()*1000)}", who, text,
-                                            delay=45, error=reason,
+                                            delay=5, error=reason,
                                             chat_id=self._wxid_of(who))
                                     except Exception:  
                                         pass
@@ -2131,7 +2147,8 @@ class Sender:
                     
                     
                     
-                    delay = 90 if r.get("deferred") else min(self.retry_delay * 16, self.retry_delay * (2 ** attempts))
+                    # R17：用户忙碌/窗口临时隐藏是瞬时可恢复态，5 秒后即可重试（原 90 秒过慢）
+                    delay = 5 if r.get("deferred") else min(self.retry_delay * 16, self.retry_delay * (2 ** attempts))
                     
                     
                     

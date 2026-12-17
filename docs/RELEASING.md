@@ -11,7 +11,7 @@
 
 ## 发布前检查
 
-1. 确认 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`licenses/*` 与 `SECURITY.md` 已由所有者核对；如改用开源许可证（MIT/Apache-2.0），先替换 `LICENSE` 并同步 `README.md` 的许可段落。
+1. 确认 `LICENSE`（当前为 MIT License）、`THIRD_PARTY_NOTICES.md`、`licenses/*` 与 `SECURITY.md` 已由所有者核对；如调整许可，先替换 `LICENSE` 并同步 `README.md` 的许可段落。
 2. 确认版本号：`VERSION.txt`、`CHANGELOG.md`、`docs/使用手册_v<版本>.md` 一致。
 3. 确认工作区干净，不含 `config.secret.yaml`、`config.override.yaml`、`data/`、`logs/`、`private/`、真实人格或密钥：
 
@@ -20,7 +20,7 @@
    python tools\check_public_repo.py
    ```
 
-4. 运行 `python tools\package.py`（需要 `pip install pyyaml`）与 `python tools\build_clean_delivery.py --standard dist\ProjectA_v<版本>_<日期>.zip`，再以 `tools\selfcheck_v4_delivery.py` 校验；生成/核对 `SHA256SUMS.txt`（两包各自摘要与文件名一致）。同一源码应重建出完全相同的 ZIP 摘要。
+4. 公开仓库克隆后先运行 `python tools\fetch_model.py` 下载并校验 YAMNet 模型；再运行 `python tools\package.py`（需要 `pip install pyyaml`）与 `python tools\build_clean_delivery.py --standard dist\ProjectA_v<版本>_<日期>.zip`，再以 `tools\selfcheck_v4_delivery.py` 校验；生成/核对 `SHA256SUMS.txt`（两包各自摘要与文件名一致）。同一源码应重建出完全相同的 ZIP 摘要。
 5. 在 GitHub Actions 上确认 `repo-check` 工作流通过（Windows + Python 3.12/3.13）。
 6. 公开历史卫生：新仓库必须从当前干净工作树建立独立公开历史（不得携带包含已移除 `bin/wx.exe` 的旧提交）；发布前对 `main`、tag 与 bundle 全部可达对象核对旧路径与旧 blob（`git rev-list --all --objects -- bin/wx.exe` 为空，旧 blob `5bb610db…` 不可达/不存在），在独立 fresh clone 中复验。升级从旧版 updater 首次转版时，先按 Release 附件 `SHA256SUMS.txt` 用 `Get-FileHash` 手工核对 ZIP 摘要，再运行升版；新版控制台/工具会在停服前校验 `.sha256` 并以真就绪条件判定成功或自动回滚。
 

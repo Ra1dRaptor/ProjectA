@@ -40,6 +40,9 @@ venv/
 .mypy_cache/
 .ruff_cache/
 
+# Downloaded third-party model binary (run: python tools/fetch_model.py)
+models/yamnet/yamnet_3s.onnx
+
 # Local build / release outputs
 dist/
 delivery/

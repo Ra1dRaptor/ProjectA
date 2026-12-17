@@ -1,12 +1,26 @@
-ProjectA 试用与源码许可说明
-Copyright (c) 2026 ProjectA contributors. All rights reserved.
+MIT License
 
-本仓库与随附发行包为 ProjectA 小范围试用与源码审阅版本。除非版权所有者另行书面许可，否则保留所有权利：
+Copyright (c) 2026 ProjectA contributors
 
-1. 允许在获得授权的范围内下载、安装、试用以评估本软件；不得移除本许可、版权声明与第三方声明。
-2. 未经版权所有者书面许可，不得将本软件或其衍生作品用于商业分发、转售、租赁或对外提供服务。
-3. 第三方组件与资产（包括但不限于 models/yamnet/*、Python 依赖包及其文档）遵循各自原始许可与条款；本许可不改变其许可。具体来源、版本、许可证文本与声明见 THIRD_PARTY_NOTICES.md 与 licenses/。发布或再分发前请自行核对其原始许可。
-4. 微信及相关商标归腾讯公司所有；本项目为独立第三方工具，与腾讯官方无关联、未获其背书。使用者应自行遵守微信平台规则与当地法律法规，仅在自己拥有或获授权的账号与会话中使用。
-5. 本软件按“现状”（AS IS）提供，不附带任何明示或暗示的担保，包括但不限于适销性、特定用途适用性与不侵权担保。在任何情况下，版权所有者不对因使用或无法使用本软件产生的任何直接、间接、附带或后果性损失承担责任。
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-如版权所有者希望以开源许可证（如 MIT 或 Apache-2.0）发布本仓库，请替换本文件并在 README 中同步说明。
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Third-party components and assets (including models/yamnet/*, Python
+dependencies and their documentation) remain under their original licenses and
+terms; this license does not alter them. See THIRD_PARTY_NOTICES.md and
+licenses/ for sources, versions, license texts and notices.

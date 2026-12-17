@@ -44,7 +44,7 @@ __init__ agent agent_codex agent_dsh agent_router alert asr assess_hook attribut
  metrics micro_adjust news outbound_guard paths persona persona_v4 persona_v4_judge
  persona_v4_scene persona_v4_store pricing privacy proactive quiet_window quoteparse reader
  relation_runtime reminders report research rounds self_memory semantic send_policy sender state_engine
- store strictbool style_guard taboo task_flow text_sanitize text_sim topics untrusted wb_task weather wechat_guard winsta ocr_win
+ store strictbool style_guard taboo task_flow text_sanitize text_sim topics untrusted wb_task weather wechat_guard wechat_gate winsta ocr_win uia_title
 """.split(),
     "bridge/delivery_kit": """
 __init__ capacity compliance config_history crashhook db_repair diag doctor export industry

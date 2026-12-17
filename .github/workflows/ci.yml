@@ -33,6 +33,9 @@ jobs:
       - name: Compile all Python sources
         run: python -m compileall -q bridge tools install.py
 
+      - name: Fetch YAMNet model (verified SHA-256)
+        run: python tools/fetch_model.py
+
       - name: Build deterministic release packages
         shell: bash
         run: |
@@ -47,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           actual=$(sha256sum dist/ProjectA_v6.9.28_*.zip | awk '{print $1}')
-          test "$actual" = "76fde4c51172a75c2ce6f2f47b19dd07f53931d564b7ef8fd6c5e7b59fed101f"
+          test "$actual" = "4ff13e499763c3c9ebb176ee00348d4a35025c8a3648633a876d71d3e1e9e908"
           actual_pure=$(sha256sum delivery/pure/ProjectA_v6.9.28_pure.zip | awk '{print $1}')
-          test "$actual_pure" = "0359c8fec4e03a29a90dccea670403f8c8180755f98cbe5e1b53f0e782f5e752"
+          test "$actual_pure" = "ebc47b6f267a7224d3aabcadb556279b6ce9a655b24a73b2fe6fd04999099c12"
           echo "deterministic package hashes match v6.9.28 release"

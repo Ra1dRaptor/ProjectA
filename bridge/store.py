@@ -1040,7 +1040,7 @@ class Store:
         except Exception:
             return 0
 
-    # ---- R14：一次主动业务发生的原子取得/状态机/恢复（CO-R13-003/004） ----
+    
     def _reconcile_daily_locked(self, row: dict, now_i: int, lease: int = 900) -> dict:
         """在调用方已持有写事务内，把一条 proactive_daily 行对照回执来源恢复。"""
         cid, day = str(row.get("chat_id") or ""), str(row.get("day") or "")
@@ -1179,7 +1179,7 @@ class Store:
                     if ra and now_i < ra:
                         return {"acquired": False, "reason": "retry_wait", "row": row,
                                 "retry_after": ra}
-                # dry_run / expired / cancelled / blocked / retry(due) / stale reserved / stale retry → reclaimable
+                
             today = time.strftime("%Y-%m-%d", time.localtime(now_i))
             d_start, d_end = self._day_bounds(today)
             expr = self._pro_confirmed_expr()
@@ -1343,7 +1343,7 @@ class Store:
                 except Exception:
                     pass
 
-    # ---- R13：每日保底预占（每位联系人每个本地日期唯一发生） ----
+    
     def proactive_get_daily(self, chat_id: str, day: str) -> dict | None:
         with self._lock:
             row = self.conn.execute(
@@ -2697,6 +2697,17 @@ class Store:
             if not row:
                 return 0
             failures = max(0, row[0])
+            _rs = str(reason or "")
+            _transient = _rs.startswith(("defer:", "window")) or "window-hidden" in _rs
+            if _transient:
+                # R17：用户忙碌/窗口临时隐藏是可瞬时可恢复态——5 秒后重试，不计失败次数
+                delay = 5
+                self.conn.execute(
+                    "UPDATE reminders SET retry_ts=?,claim_token='',claim_until=0 WHERE id=?",
+                    (now_ts + delay, rid))
+                self.conn.execute("INSERT INTO audit(action,detail,ts) VALUES('reminder_deferred',?,?)",
+                                  (f"id={rid} next+{delay}s reason={_rs[:60]}", now_ts))
+                return delay
             delay = min(21600, 60 * 2 ** min(9, failures))
             self.conn.execute(
                 "UPDATE reminders SET retry_ts=?,fail_count=?,claim_token='',claim_until=0 WHERE id=?",

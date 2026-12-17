@@ -812,7 +812,11 @@ class GuardMixin:
             except Exception:  
                 _grace = 360
             rows = self.store.due_group_reminders_window(time.time(), _grace)
+            _gd = getattr(self, "_group_rem_defer_until", None)
             for r in rows:
+                _gkey = (int(r["id"]), str(r.get("due_day") or day))
+                if _gd is not None and time.time() < float(_gd.get(_gkey, 0) or 0):
+                    continue
                 cid = str(r.get("chat_id") or "")
                 to_name = self._name_of(cid)
                 if not to_name:
@@ -909,6 +913,25 @@ class GuardMixin:
                         LOG.warning("⚠️ 群提醒 #%s 已进入待核对（%s/%s）→ 保持预占，不自动重试",
                                     r["id"], _hold_state, _rsn[:40])
                     else:
+                        # R16：用户正在操作电脑（defer:user-busy 等）是瞬时可恢复态：
+                        # 回滚当日预占并稍后重试，不计失败次数（否则连续 3 次即"今日放弃"，
+                        # 用户在键盘前时当晚提醒会永久丢失——2026-12-17 21:55 实测 19 秒 3 连败弃发）。
+                        if _rsn.startswith("defer:"):
+                            try:
+                                self.store.unmark_group_reminder_sent(r["id"], _due_day)
+                            except Exception as _ue:  
+                                LOG.error("群提醒 #%s 回滚预占失败（今日将视为已发）: %r",
+                                          r["id"], _ue)
+                            self.store.audit("group_reminder_deferred",
+                                             f"id={r['id']} {_rsn[:50]}")
+                            LOG.info("群提醒 #%s 瞬时受阻（%s）→ 回滚预占稍后重试，不计失败",
+                                     r["id"], _rsn[:40])
+                            try:
+                                if _gd is not None:
+                                    _gd[_gkey] = time.time() + 5
+                            except Exception:
+                                pass
+                            continue
                         _fc = self._group_reminder_fail_count(r["id"])
                         self.store.audit(
                             "group_reminder_failed",
@@ -1628,11 +1651,11 @@ class GuardMixin:
         
         
         
-        if reason.startswith("precheck") or "窗口最小化" in reason:
+        if reason.startswith("precheck") or "窗口最小化" in reason or "window-hidden" in reason:
             for i, p in enumerate(texts):
                 try:
                     self.store.queue_outbox(f"{batch_id}:pre:{i}", to_name, p,
-                                            delay=120, error=reason, chat_id=chat_id)
+                                            delay=5, error=reason, chat_id=chat_id)
                 except Exception as e:  
                     LOG.warning("窗口异常补发入队失败: %r", e)
             self.store.audit("reply_queued_precheck", f"{chat_id} {reason[:60]}")

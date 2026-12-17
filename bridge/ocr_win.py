@@ -68,17 +68,17 @@ _AVAIL: bool | None = None
 _AVAIL_LOCK = threading.Lock()
 _TIMEOUT = 20.0
 
-# OCR 常把标题里的竖线分隔符读成全角/制表竖线（｜│┃丨︱¦‖），归一化一并去除；
-# R12：联系人名含分隔符时，l/I/1 夹在两个汉字之间也只是竖线误读（见 matches）。
+
+
 _PUNCT = re.compile(r"[\s\u3000，。！？、,.!?~～…·:：;；'\"“”‘’()（）\[\]【】<>《》\-—_/\\|｜│┃丨︱¦‖]+")
 _TITLE_BAR = re.compile(r"[|｜│┃丨︱¦‖]")
-# R13（CO-R12-002）：OCR 容错只做安全的辅助归一：
-#   · 标点/竖线分隔符（|｜│┃丨︱¦‖）全部按标点去除；
-#   · 拉丁/数字名**词内** l/I/1 混淆归一（如 Lily↔LiIy、Chos1npm↔ChosInpm），
-#     词首 L/I 是常见不同真实名（Lvy↔Ivy）绝不折叠；
-#   · 目标名含注音 ㄚ/丫 时，允许 OCR 把末尾 Y 读作 ㄚ（LVVㄚ↔LVVY），
-#     反向不启用，避免真实英文名被注音联系人吞并；
-#   · 不再把汉字间 l/I/1 当竖线（张|三 与 张l三 必须区分）。
+
+
+
+
+
+
+
 _LATIN_INNER = ("l", "i", "1")
 _BOPO_CHARS = ("\u311a", "\u4e2b")
 _BOPO_CANON = "\u311a"
@@ -218,6 +218,71 @@ def matches(target: str, ocr_text: str, *, allow_member_count: bool = False) -> 
     return False
 
 
+# R15：受限近似匹配（仅用于 verify_visible_target 的完整匹配失败后的受控补救）
+_NEAR_MIN_LEN = 6
+
+
+def _all_cjk(s: str) -> bool:
+    return bool(s) and all("\u4e00" <= ch <= "\u9fff" or "\u3400" <= ch <= "\u4dbf" for ch in s)
+
+
+def _edit_le1(a: str, b: str) -> bool:
+    """归一化字符串的 Levenshtein 距离是否 ≤ 1（插入/删除/替换各计 1）。"""
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        diff = 0
+        for x, y in zip(a, b):
+            if x != y:
+                diff += 1
+                if diff > 1:
+                    return False
+        return diff == 1
+    if la > lb:
+        a, b, la, lb = b, a, lb, la
+    i = 0
+    while i < la and a[i] == b[i]:
+        i += 1
+    return a[i:] == b[i + 1:]
+
+
+def near_matches(target: str, ocr_text: str, *, allow_member_count: bool = False) -> bool:
+    """R15 受限近似：长中文标题允许 OCR 漏 1 字或认错 1 字。
+
+    背景：Windows OCR 对「颢」这类多笔画汉字稳定漏识或读成形近字
+    （实测「张颢平 | 方粤律所」→「张 平 丨 方 粤 律 所」/「张 颚 平 | 方 粤 律 所」），
+    完整相等匹配会把合法目标永久拦下（2026-12-15 起张律师提醒与回复全部 title_mismatch）。
+
+    启用条件（全部满足才可能返回 True，否则一律 False）：
+      · 目标归一化后 ≥6 个字符且全部为汉字（短名/英文名/含数字名不启用，
+        既有 matches 严格判据与 selfcheck C08/R12 不受影响）；
+      · 整行读数归一化后全部为汉字，且不比目标长；
+      · 读数与目标的编辑距离 ≤1（漏 1 字或错 1 字；漏 2 字/乱序不匹配）。
+    仍需调用方复核交叉冲突（另一联系人也能命中同一读数时拒绝），
+    本函数不替代 matches()，精确路径先判。
+    """
+    t = norm(target)
+    if len(t) < _NEAR_MIN_LEN or not _all_cjk(t):
+        return False
+    for raw in str(ocr_text or "").splitlines():
+        r = norm(raw)
+        if not r:
+            continue
+        if allow_member_count:
+            # norm 已去掉括号，成员数后缀只剩尾部数字（如 "群名32"）
+            r2 = re.sub(r"[0-9０-９]+$", "", r)
+            if r2:
+                r = r2
+        if not r or not _all_cjk(r) or len(r) > len(t):
+            continue
+        if _edit_le1(t, r):
+            return True
+    return False
+
+
 def title_crop_box(rect: tuple[int, int, int, int], *, top_px: int = 64,
                    pane_left: int | None = None) -> tuple[int, int, int, int]:
     """只截窗口顶部标题条；pane_left 给定时从该 x 开始（绑定当前聊天窗格）。
@@ -237,7 +302,7 @@ def title_crop_box(rect: tuple[int, int, int, int], *, top_px: int = 64,
                 pane_w = max(1, int(r) - pl)
                 width = max(260, min(360, int(pane_w * 0.72)))
                 right = min(int(r), pl + width)
-                # R12：标题行只到约 t+68；之前 t+88..120 会把首条消息/气泡读成额外行（title_ambiguous）。
+                
                 top = min(int(b) - 1, int(t) + 22)
                 bottom = min(int(b), int(t) + 68)
                 if right - left >= 80 and bottom - top >= 20:
@@ -265,11 +330,11 @@ import inspect as _inspect
 import tempfile as _tempfile
 import threading as _threading
 
-# R14（CO-R13-002）：删除进程级共享帧指针。每次 visible_title_result 调用显式持有
-# 本次请求自己的父帧路径（局部变量），并显式传给 _capture_title_ocr / _title_oc_fallback /
-# _capture_box_ocr。这里仅保留一个**线程/请求局部**的只读兼容视图：旧探针/旧调用方读
-# `ocr_win._FRAME_PATH` 时通过 PEP 562 __getattr__ 返回当前线程本次请求的帧路径，
-# 并发请求互不共享，也不会被其他请求覆盖。
+
+
+
+
+
 _REQ = _threading.local()
 
 
@@ -580,8 +645,8 @@ def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
     base = {"ok": False, "error": "", "lines": [], "text": "", "confidence": 0.0,
             "corroborated": False}
     try:
-        import win32gui  # noqa: F401
-        import PIL  # noqa: F401
+        import win32gui  
+        import PIL  
     except Exception:
         return {**base, "error": "unavailable"}
     frame_path = None
@@ -622,7 +687,9 @@ def visible_title_result(hwnd: int, *, scale: int = 2, top_px: int = 64,
                 last_err = str((res or {}).get("error") or "")
                 continue
             ls = [str(x) for x in (res.get("lines") or []) if str(x).strip()]
-            key = tuple(norm(x) for x in ls if norm(x))
+            # R15：投票键仅做词内 l/i/1 折叠（Lily/LiIy/L1ly 归并为同一读法），
+            # 不剥群成员数后缀：成员数读数不一致仍按 R13 判据 title_conflict fail closed。
+            key = tuple(_match_key(x) for x in ls if norm(x))
             if key:
                 results.append((key, ls))
         if not results:

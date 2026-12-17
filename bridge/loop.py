@@ -62,6 +62,7 @@ def _effective_config() -> dict:
     from bridge.reader import load_config
     return load_config(os.path.join(ROOT, "config.yaml"))
 _running = True
+_HB_LOCK = threading.Lock()
 
 
 
@@ -76,6 +77,7 @@ from bridge.contacts import load_contacts
 class Loop(GuardMixin, TaskFlowMixin):
     def __init__(self, cfg: dict, *, dry_run: bool | None = None):
         self.cfg = cfg
+        self._group_rem_defer_until = {}
         self.store = Store(os.path.join(ROOT, cfg["storage"]["db_path"]))
         self.reader = build_reader(cfg)
         if hasattr(self.reader, "store"):
@@ -176,8 +178,8 @@ class Loop(GuardMixin, TaskFlowMixin):
             self.defer_deadline = 60.0
     
     def _record_out(self, chat_id: str, text: str, batch_id: str | None = None) -> None:
-        
-        
+        # R17：先消费本次发送回执；回执过期/缺失时再查「同会话同正文已由
+        # confirm_send_segment 确认落库」的持久事实，避免慢速多气泡（>90s）重复记账。
         _consume = getattr(getattr(self, "sender", None), "consume_confirmed_receipt", None)
         if callable(_consume):
             try:
@@ -185,6 +187,17 @@ class Loop(GuardMixin, TaskFlowMixin):
                     return
             except Exception:  
                 pass
+        try:
+            with self.store._lock:
+                _hit = self.store.conn.execute(
+                    "SELECT 1 FROM messages m JOIN outbox_delivery d "
+                    "ON d.message_row_id=m.id WHERE d.state='sent' AND m.chat_id=? "
+                    "AND m.direction='out' AND m.content=? AND m.created_at>=? LIMIT 1",
+                    (str(chat_id), str(text), int(time.time()) - 1800)).fetchone()
+            if _hit is not None:
+                return
+        except Exception:
+            pass
         _mk = f"{chat_id}:out:{int(time.time() * 1000)}:{uuid.uuid4().hex[:6]}"
         self.store.add_message(msg_key=_mk, chat_id=chat_id, sender="self",
                                direction="out", msg_type="文本", content=text,
@@ -800,17 +813,51 @@ class Loop(GuardMixin, TaskFlowMixin):
     def _heartbeat_path(self) -> str:
         return os.path.join(ROOT, "data", "heartbeat.json")
     def _beat(self, note: str = "") -> None:
-        """写心跳。supervisor 靠它识别"进程活着但卡死"。"""
+        """写心跳。supervisor 靠它识别"进程活着但卡死"。R17：加锁防主线程/守护线程竞态。"""
         import json
         try:
-            d = {"ts": int(time.time()), "pid": os.getpid(), "note": note,
-                 "reader": getattr(self.reader, "last_engine", "")}
-            tmp = self._heartbeat_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False)
-            os.replace(tmp, self._heartbeat_path)
+            with _HB_LOCK:
+                d = {"ts": int(time.time()), "pid": os.getpid(), "note": note,
+                     "reader": getattr(self.reader, "last_engine", "")}
+                tmp = self._heartbeat_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(d, f, ensure_ascii=False)
+                os.replace(tmp, self._heartbeat_path)
         except Exception as e:  
             LOG.debug("心跳写入失败: %r", e)
+
+    def _keep_hb(self, seconds: float = 420.0, note: str = "busy") -> None:
+        """R17：长耗时同步键鼠发送/提醒/收消息处理期间续命心跳（有上限）。
+
+        背景：主线程同步发送多气泡可超过 180 秒（20:34、21:44 两次被 supervisor 判假死强杀，
+        发送状态停在 unknown）。只在已知的长操作期间由守护线程续写心跳，上限 420 秒；
+        真卡死超过上限仍会停搏，由 supervisor 照旧拉起。
+        """
+        try:
+            self._hb_keep_note = str(note or "busy")
+            self._hb_keep_until = max(float(getattr(self, "_hb_keep_until", 0) or 0),
+                                      time.time() + float(seconds))
+        except Exception:
+            pass
+
+    def _hb_keeper_tick(self, now: float | None = None) -> bool:
+        """守护线程单步：仍在长操作续命窗口内 → 写一次心跳并返回 True。"""
+        try:
+            _now = time.time() if now is None else float(now)
+            if _now >= float(getattr(self, "_hb_keep_until", 0) or 0):
+                return False
+            self._beat(str(getattr(self, "_hb_keep_note", "busy") or "busy"))
+            return True
+        except Exception:
+            return False
+
+    def _hb_keeper_loop(self) -> None:
+        while bool(getattr(self, "_hb_keep_running", False)) and _running:
+            try:
+                self._hb_keeper_tick()
+            except Exception:
+                pass
+            time.sleep(5.0)
 
     
     
@@ -1077,8 +1124,25 @@ class Loop(GuardMixin, TaskFlowMixin):
         deadline = time.time() + seconds if seconds else None
         next_proactive = time.time() + self.proactive_interval
         self._beat("started")
+        self._hb_keep_running = True
+        try:
+            threading.Thread(target=self._hb_keeper_loop, name="hb_keeper",
+                             daemon=True).start()
+        except Exception:
+            self._hb_keep_running = False
 
-        while _running and not paths.stop_requested():   
+        while _running and not paths.stop_requested():
+            # R16：微信进程/主窗异常退出 → 立即停止助手轮询/发送/主动引擎与 UIA；
+            # 只续写心跳（note=halted:wechat-down）避免被 supervisor 误判假死；人工重启 loop 后恢复。
+            try:
+                from bridge import wechat_gate as _wg
+                _alive = _wg.ensure_alive(self.store, LOG)
+                if not _alive.get("ok"):
+                    self._beat("halted:wechat-down")
+                    time.sleep(max(1.0, float(getattr(self, "interval", 2) or 2)))
+                    continue
+            except Exception as _wge:
+                LOG.debug("微信状态检查异常: %r", _wge)
             
             if not self.commands.is_paused():
                 self.fatigue.tick()
@@ -1113,7 +1177,11 @@ class Loop(GuardMixin, TaskFlowMixin):
                         self.store.audit("recv", f"{mm.msg_type} {mm.content[:120]}")
                         LOG.info("📩 收到 [%s][%s] %s", c["name"], mm.msg_type,
                                  (mm.content or "")[:80].replace("\n", " "))
-                        with processing_origin(origin): self.handle(mm, c)
+                        self._keep_hb(420.0, "handling")
+                        try:
+                            with processing_origin(origin): self.handle(mm, c)
+                        finally:
+                            self._hb_keep_until = 0.0
                         if not _running:
                             break
                     if new_cursor and new_cursor != cursors.get(chat_id):
@@ -1130,12 +1198,23 @@ class Loop(GuardMixin, TaskFlowMixin):
                             pass
                     LOG.warning("轮询异常（%s，继续）: %r", c["name"], e)
 
-            self._tick_reminders()          
+            self._keep_hb(420.0, "reminders")
+            try:
+                self._tick_reminders()          
+            finally:
+                self._hb_keep_until = 0.0
             self._tick_reports()            
             self._beat(f"cursors={len(cursors)}")   
 
             try:                            
-                n = self.sender.flush_queue() if self._may_send() else 0
+                if self._may_send():
+                    self._keep_hb(420.0, "flush")
+                    try:
+                        n = self.sender.flush_queue()
+                    finally:
+                        self._hb_keep_until = 0.0
+                else:
+                    n = 0
                 if n:
                     LOG.info("🔁 重发成功 %d 条", n)
             except Exception as e:  
@@ -1189,6 +1268,7 @@ class Loop(GuardMixin, TaskFlowMixin):
 
         self._finish()
     def _finish(self) -> None:
+        self._hb_keep_running = False
         LOG.info("已停止。统计: %s", self.store.stats())
         self.store.close()
 
