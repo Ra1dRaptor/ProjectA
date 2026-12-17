@@ -29,6 +29,8 @@ _PID_RECT = 30001
 _MEMBER_RE = re.compile(r"^[（(]?\s*([0-9０-９]{1,5})\s*[）)]?$")
 _MEMBER_FULL_RE = re.compile(r"^(.*?)[（(]\s*([0-9０-９]{1,5})\s*[）)]$")
 _UI_LABELS = {"@所有人", "@我", "有人@我", "群公告", "草稿"}
+# R17：标题栏下方/右侧的「M提到了你」「有人提到了我」等提醒标签不是会话名，必须剔除
+_UI_LABEL_RE = re.compile(r"(?:提到了你|提到了我|有人@我|@所有人|群公告|草稿)")
 _FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
 
 
@@ -49,7 +51,7 @@ def _parse_title_names(names: list[str]) -> tuple[bool, str]:
     bases: list[str] = []
     for nm in names or []:
         t = str(nm or "").strip()
-        if not t or t in _UI_LABELS or t.startswith("@"):
+        if not t or t in _UI_LABELS or t.startswith("@") or _UI_LABEL_RE.search(t):
             continue
         t2 = re.sub(r"\s+", "", t)
         if not t2:
@@ -188,8 +190,9 @@ def visible_title_result(hwnd: int, *, win_rect=None, pane_left: int | None = No
         return {**base, "error": "uia_exception"}
     if r - l < 200 or b - t < 120:
         return {**base, "error": "uia_no_window"}
-    y_top = int(t) + 18
-    y_bot = min(int(b), int(t) + 100)
+    # R17：标题带收紧到窗口顶部约 5.5%~16%（现场 495 高窗口标题在 +45..+65，提醒横幅在 +96）
+    y_top = int(t) + max(20, int((b - t) * 0.055))
+    y_bot = min(int(b), int(t) + max(64, int((b - t) * 0.16)))
     x_min = int(l) + max(60, int((r - l) * 0.25))
     x_max = int(r) + 4
     cand = []
